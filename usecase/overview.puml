@@ -1,0 +1,144 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+
+actor "Guest" as Guest
+actor "Authenticated User" as User
+actor "Student" as Student
+actor "Non-editing Teacher" as NonEditTeacher
+actor "Editing Teacher" as EditTeacher
+actor "Course Creator" as CourseCreator
+actor "Manager" as Manager
+actor "Admin" as Admin
+actor "Docker Sandbox\nEngine" as Sandbox << System >>
+
+' Quan hệ kế thừa giữa các vai trò (Role Generalization)
+User <|-- Student
+User <|-- NonEditTeacher
+User <|-- CourseCreator
+User <|-- Manager
+User <|-- Admin
+
+NonEditTeacher <|-- EditTeacher
+EditTeacher <|-- CourseCreator
+CourseCreator <|-- Manager
+Manager <|-- Admin
+
+rectangle "Hệ thống Quản lý Học tập (LMS)" {
+  
+  package "Xác thực & Tài khoản" {
+    usecase "Đăng nhập" as UC_Login
+    usecase "Quên mật khẩu" as UC_ForgotPass
+    usecase "Đổi mật khẩu cá nhân" as UC_ChangePass
+    usecase "Đăng xuất" as UC_Logout
+  }
+
+  package "Quản trị Hệ thống & RBAC" {
+    usecase "Quản lý tài khoản người dùng" as UC_UserMgmt
+    usecase "Quản lý vai trò & phân quyền" as UC_RoleMgmt
+    usecase "Phân công vai trò hệ thống" as UC_AssignSysRole
+    usecase "Xem nhật ký hệ thống" as UC_SysLog
+    usecase "Xem báo cáo hệ thống" as UC_SysReport
+  }
+
+  package "Quản lý Khóa học & Danh mục" {
+    usecase "Quản lý chương trình đào tạo" as UC_CurriculumMgmt
+    usecase "Quản lý danh mục khóa học" as UC_CatMgmt
+    usecase "Quản lý khóa học" as UC_CourseMgmt
+    usecase "Yêu cầu mở khóa học" as UC_ReqCourse
+    usecase "Phê duyệt yêu cầu mở khoá học" as UC_ResCourse
+    usecase "Sao lưu & Phục hồi khóa học" as UC_BackupRestore
+    usecase "Xem nội dung khóa học công khai" as UC_ViewPublicCourse
+    usecase "Truy cập khóa học chế độ Khách" as UC_AccessGuestCourse
+    usecase "Ghi danh khóa học" as UC_EnrolCourse
+    usecase "Quản lý phương thức ghi danh" as UC_ManageEnrol
+    usecase "Biên tập chương mục & tài nguyên" as UC_ManageContent
+    usecase "Quản lý thùng rác" as UC_RecycleBin
+  }
+
+  package "Kiểm tra, Đánh giá & CĐR" {
+    usecase "Quản lý danh mục ngân hàng câu hỏi" as UC_CatQBank
+    usecase "Quản lý ngân hàng câu hỏi" as UC_QBank
+    usecase "Quản lý chuẩn đầu ra" as UC_CDR
+    usecase "Quản lý đề thi (Quiz)" as UC_ManageQuiz
+    usecase "Quản lý bài tập (Assignment)" as UC_ManageAssign
+    usecase "Quản lý đánh giá đồng đẳng (Workshop)" as UC_ManageWorkshop
+    usecase "Làm bài thi" as UC_DoQuiz
+    usecase "Nộp bài tập" as UC_SubmitAssign
+    usecase "Thực hiện chấm điểm chéo" as UC_DoWorkshop
+    usecase "Chấm điểm bài làm & bài thi" as UC_GradeSubmission
+    usecase "Cấu hình Bảng điểm (Gradebook)" as UC_GradebookSetup
+    usecase "Nhập & ghi đè điểm số" as UC_InputGrades
+    usecase "Xem bảng điểm cá nhân" as UC_ViewOwnGrade
+    usecase "Xem báo cáo CĐR cá nhân" as UC_ViewOwnOBE
+    usecase "Xem báo cáo CĐR khóa học" as UC_ViewCourseOBE
+    usecase "Theo dõi tiến độ hoàn thành" as UC_ViewProgress
+    usecase "Chấm code tự động" as UC_AutoGradeCode
+  }
+
+  package "Tương tác & Thảo luận" {
+    usecase "Tham gia diễn đàn thảo luận" as UC_ForumInteract
+    usecase "Quản trị diễn đàn thảo luận" as UC_ForumModerate
+  }
+}
+
+' Kết nối Guest (Chưa xác thực)
+Guest -- UC_Login
+Guest -- UC_ForgotPass
+Guest -- UC_ViewPublicCourse
+Guest -- UC_AccessGuestCourse
+
+' Kết nối Authenticated User (Mọi tài khoản đã đăng nhập đều kế thừa các quyền này)
+User -- UC_Logout
+User -- UC_ChangePass
+User -- UC_ViewPublicCourse
+User -- UC_AccessGuestCourse
+User -- UC_EnrolCourse
+
+' Kết nối Student (Các quyền đặc thù khi đã vào khóa học)
+Student -- UC_DoQuiz
+Student -- UC_SubmitAssign
+Student -- UC_DoWorkshop
+Student -- UC_ViewOwnGrade
+Student -- UC_ViewOwnOBE
+Student -- UC_ForumInteract
+
+' Kết nối Non-editing Teacher
+NonEditTeacher -- UC_GradeSubmission
+NonEditTeacher -- UC_InputGrades
+NonEditTeacher -- UC_ViewProgress
+NonEditTeacher -- UC_ForumModerate
+
+' Kết nối Editing Teacher
+EditTeacher -- UC_ManageContent
+EditTeacher -- UC_ManageEnrol
+EditTeacher -- UC_CatQBank
+EditTeacher -- UC_QBank
+EditTeacher -- UC_ManageQuiz
+EditTeacher -- UC_ManageAssign
+EditTeacher -- UC_ManageWorkshop
+EditTeacher -- UC_GradebookSetup
+EditTeacher -- UC_ViewCourseOBE
+EditTeacher -- UC_BackupRestore
+EditTeacher -- UC_RecycleBin
+
+' Kết nối Course Creator
+CourseCreator -- UC_ReqCourse
+
+' Kết nối Manager
+Manager -- UC_CourseMgmt
+Manager -- UC_CatMgmt
+Manager -- UC_ResCourse
+Manager -- UC_CurriculumMgmt
+Manager -- UC_CDR
+
+' Kết nối Admin
+Admin -- UC_UserMgmt
+Admin -- UC_RoleMgmt
+Admin -- UC_AssignSysRole
+Admin -- UC_SysReport
+Admin -- UC_SysLog
+
+' Kết nối Hệ thống bên ngoài
+UC_AutoGradeCode -- Sandbox
+@enduml

@@ -1,0 +1,34 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+
+actor "Non-Editing Teacher" as NonEditTeacher
+
+rectangle "Phân hệ Non-Editing Teacher" {
+  usecase "Xem nội dung & tài nguyên khóa học" as UC_ViewCourse
+  
+  usecase "Chấm điểm bài thi tự luận" as UC_GradeQuizEssay
+
+  usecase "Chấm điểm bài tập" as UC_GradeAssign
+
+  usecase "Quản lý điểm trong Bảng điểm" as UC_ManageGrades
+  package "Quản lý điểm trong Bảng điểm" {
+    usecase "Nhập & ghi đè điểm số sinh viên" as UC_OverrideGrade
+    usecase "Xem Bảng điểm toàn lớp (Grader Report)" as UC_ViewGraderReport
+  }
+
+  usecase "Điều hành & chấm điểm diễn đàn" as UC_ModerateForum
+  usecase "Xem báo cáo tiến độ hoàn thành của lớp" as UC_ViewProgress
+}
+
+NonEditTeacher --> UC_ViewCourse
+NonEditTeacher --> UC_GradeQuizEssay
+NonEditTeacher --> UC_GradeAssign
+NonEditTeacher --> UC_ManageGrades
+NonEditTeacher --> UC_ModerateForum
+NonEditTeacher --> UC_ViewProgress
+
+' Include & Extend
+UC_ManageGrades <.. UC_OverrideGrade : <<extend>>
+UC_ManageGrades <.. UC_ViewGraderReport : <<extend>>
+@enduml

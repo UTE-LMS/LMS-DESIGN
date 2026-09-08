@@ -1,0 +1,24 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+
+actor "Course Creator" as CourseCreator
+
+rectangle "Phân hệ Course Creator" {
+  usecase "Tạo mới khóa học trong danh mục" as UC_CreateCourse
+  usecase "Tự động gán quyền Editing Teacher" as UC_AutoAssignTeacher
+
+  usecase "Yêu cầu mở khóa học (Course request)" as UC_ReqCourse
+  usecase "Nhập lý do & thông tin đề xuất" as UC_InputReqInfo
+
+  usecase "Phục hồi thành khóa học mới" as UC_RestoreNewCourse
+}
+
+CourseCreator --> UC_CreateCourse
+CourseCreator --> UC_ReqCourse
+CourseCreator --> UC_RestoreNewCourse
+
+' Include & Extend
+UC_CreateCourse ..> UC_AutoAssignTeacher : <<include>>
+UC_ReqCourse ..> UC_InputReqInfo : <<include>>
+@enduml
