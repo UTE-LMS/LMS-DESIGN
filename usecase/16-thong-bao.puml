@@ -1,0 +1,19 @@
+@startuml
+left to right direction
+actor "Quản trị viên" as A
+actor "Trưởng khoa" as F
+actor "Phó khoa" as V
+package "Thông báo thiếu liên kết CLO–PI" {
+  usecase "Theo dõi thông báo" as TB01
+  usecase "Đánh dấu đã đọc" as TB02
+  usecase "Xem sinh viên ảnh hưởng" as TB03
+  usecase "Đồng bộ thông báo theo trang lớp" as TB04
+  TB02 .up.> TB01 : <<extend>>
+  TB03 .up.> TB01 : <<extend>>
+  TB04 .up.> TB01 : <<extend>>
+}
+A -- TB01
+F -- TB01
+V -- TB01
+A -- TB04
+@enduml

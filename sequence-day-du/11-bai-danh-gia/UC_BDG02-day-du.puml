@@ -1,0 +1,145 @@
+@startuml
+!pragma teoz true
+title UC_BDG02 · Xem khung bài đánh giá đề cương [getTemplates()] · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "ListAssessmentsComponent" as UI
+participant "AssessmentService" as Client
+control "AssessmentController" as C
+control "AssessmentServiceImpl" as B1
+participant "SyllabusRepository" as Syll
+participant "AssessmentRepository" as R
+control "AssessmentQueryAssembler" as Q
+participant "CloRepository" as AssessmentCloRepo
+participant "AssessmentMapperImpl" as ResponseMapper
+participant "AssessmentChapterCoverageEvaluator" as ResponseCoverage
+participant "SyllabusChapterRepository" as CoverageChRepo
+participant "AssessmentResponse" as AssessmentDto
+
+group Xem khung bài đánh giá đề cương
+A -> UI : load()
+activate UI
+UI -> UI : loadTemplates(syllabusId, true)
+activate UI
+UI -> Client : getTemplates(syllabusId)
+activate Client
+Client --> UI : Observable<IAssessment[]>
+deactivate Client
+deactivate UI
+|||
+deactivate UI
+Client ->> C : getTemplates(syllabusId)
+activate C
+note over Client, C : GET /api/v1/syllabi/{syllabusId}/assessment-templates
+C -> B1 : getTemplates(syllabusId)
+activate B1
+B1 -> B1 : requireSyllabus(syllabusId)
+activate B1
+  B1 -> Syll : existsById(syllabusId)
+  activate Syll
+  Syll --> B1 : boolean
+  deactivate Syll
+|||
+deactivate B1
+B1 -> R : findBySyllabusIdAndScopeOrderByCodeAsc(syllabusId, AssessmentScope.SYLLABUS_TEMPLATE)
+activate R
+R --> B1 : List<Assessment>
+deactivate R
+B1 -> Q : toEnrichedResponses(assessments)
+activate Q
+  opt assessments != null && assessments không trống
+    Q -> Q : cloCodesById(assessments)
+    activate Q
+      loop Mỗi bài đánh giá
+        Q -> Q : collectCloIds(assessment, cloIds)
+        activate Q
+        |||
+        deactivate Q
+      end
+      Q -> Q : cloCodesById(cloIds)
+      activate Q
+        opt cloIds != null && cloIds không trống
+          Q -> AssessmentCloRepo : findAllById(cloIds)
+          activate AssessmentCloRepo
+          AssessmentCloRepo --> Q : List<Clo>
+          deactivate AssessmentCloRepo
+        end
+      Q --> Q : Map<String, String>
+      deactivate Q
+    Q --> Q : Map<String, String>
+    deactivate Q
+    loop Mỗi bài đánh giá
+      Q -> Q : toEnrichedResponse(a, cloCodesById)
+      activate Q
+        Q -> ResponseMapper : toResponse(a, cloCodesById)
+        activate ResponseMapper
+          ResponseMapper -> ResponseMapper : toCloWeightDtos(a.getCloWeights(), cloCodesById)
+          activate ResponseMapper
+
+          ResponseMapper --> ResponseMapper : List<AssessmentCloWeightDto>
+          deactivate ResponseMapper
+          ResponseMapper -> ResponseMapper : toCoverageResponse(a.getCoverageSummary(), cloCodesById)
+          activate ResponseMapper
+
+          ResponseMapper --> ResponseMapper : CoverageResponse
+          deactivate ResponseMapper
+          ResponseMapper -> ResponseMapper : toAttainmentSummaryResponse(a.getAttainmentSummary(), cloCodesById)
+          activate ResponseMapper
+
+          ResponseMapper --> ResponseMapper : AssessmentAttainmentSummaryResponse
+          deactivate ResponseMapper
+          opt a.getItems() != null
+            loop Mỗi câu hỏi dùng trong phản hồi
+              ResponseMapper -> ResponseMapper : toItemDto(item, true, cloCodesById)
+              activate ResponseMapper
+
+              ResponseMapper --> ResponseMapper : AssessmentItemDto
+              deactivate ResponseMapper
+            end
+          end
+        ResponseMapper --> Q : response: AssessmentResponse
+        deactivate ResponseMapper
+        Q -> ResponseCoverage : evaluateForItems(a.getSyllabusId(), a.getChapterIds(), a.getItems())
+        activate ResponseCoverage
+          ResponseCoverage -> ResponseCoverage : evaluate(syllabusId, chapterIds, actualCloIds)
+          activate ResponseCoverage
+            opt chapterIds != null && chapterIds không trống
+              ResponseCoverage -> CoverageChRepo : findAllById(chapterIds)
+              activate CoverageChRepo
+              CoverageChRepo --> ResponseCoverage : List<SyllabusChapter>
+              deactivate CoverageChRepo
+              ResponseCoverage -> ResponseCoverage : loadCloMap(syllabusId, orderedChapters)
+              activate ResponseCoverage
+                opt cloIds không trống
+                  ResponseCoverage -> AssessmentCloRepo : findAllById(cloIds)
+                  activate AssessmentCloRepo
+                  AssessmentCloRepo --> ResponseCoverage : List<Clo>
+                  deactivate AssessmentCloRepo
+                end
+              ResponseCoverage --> ResponseCoverage : Map<String, Clo>
+              deactivate ResponseCoverage
+            end
+          ResponseCoverage --> ResponseCoverage : ChapterCoverageResponse
+          deactivate ResponseCoverage
+        ResponseCoverage --> Q : ChapterCoverageResponse
+        deactivate ResponseCoverage
+        Q -> AssessmentDto : setChapterCoverage(...)
+        activate AssessmentDto
+        |||
+        deactivate AssessmentDto
+      Q --> Q : AssessmentResponse
+      deactivate Q
+    end
+  end
+Q --> B1 : List<AssessmentResponse>
+deactivate Q
+B1 --> C : List<AssessmentResponse>
+deactivate B1
+C --> Client : HTTP 200 · List<AssessmentResponse>
+deactivate C
+activate Client
+Client --> UI : IAssessment[]
+deactivate Client
+end
+
+@enduml

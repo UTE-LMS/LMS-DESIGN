@@ -1,0 +1,703 @@
+@startuml
+!pragma teoz true
+title UC_NDI05 · Xác nhận lô và ghi điểm · Bản đầy đủ
+
+actor "ADMIN hoặc giảng viên được phân công trên lớp" as A
+boundary "ScoreImportComponent" as UI
+participant "ScoreImportService" as Client
+control "ImportBatchController" as C
+control "ScopeAuthorizationServiceImpl" as Auth
+control "TeachingScopeChecker" as T
+participant "ImportBatchRepository" as BR
+participant "CourseSectionRepository" as XR
+control "CatalogScopeChecker" as K
+control "ImportBatchServiceImpl" as S
+participant "ObjectIdUtils" as O
+control "GlobalExceptionHandler" as E
+control "ImportBatchConfirmProcessor" as CP
+participant "AssessmentRepository" as AR
+control "ScoreModificationGuard" as Guard
+control "LocalImportFileStorage" as Store
+participant "ChecksumUtils" as Hash
+participant "ImportFiles" as Files
+control "XlsxCsvConverter" as XL
+control "ScoreCsvParser" as CSV
+control "EnrollmentCsvParser" as EC
+entity "ScoreCsvParser.Row" as Row
+entity "ScoreCsvParser.Table" as Tbl
+control "ImportColumnMappingResolver" as Res
+participant "ScoreRepository" as RR
+control "ScoreRowValidator" as RV
+participant "EnrollmentRepository" as LR
+participant "StudentRepository" as SR
+entity "ScoreRowValidator.Result" as VR
+entity "ImportBatch" as Batch
+entity "Score" as Score
+entity "Assessment" as Assess
+control "AssessmentAttainmentProcessor" as Att
+participant "CloRepository" as CLR
+control "CourseCloCalculationEngine" as Eng
+control "ThresholdComparison" as Cmp
+control "CalculationServiceImpl" as Calc
+participant "AssessmentCloResultRepository" as AVR
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+participant "UserRepository" as UR
+control "ImportBatchMapperImpl" as M
+
+group Xác nhận lô và ghi điểm
+A -> UI : confirmImport()
+activate UI
+  UI -> Client : confirmBatch(batch.id)
+  activate Client
+  Client --> UI : Observable<IImportBatch>
+  deactivate Client
+deactivate UI
+Client ->> C : confirmBatch(id, principal)
+activate C
+note over Client, C : POST /api/v1/import-batches/{id}/confirm
+opt Vai trò ADMIN hoặc LECTURER
+  C -> Auth : canManageImportBatchById(principal, id)
+  activate Auth
+    Auth -> T : canManageImportBatchById(principal, id)
+    activate T
+      T -> BR : findById(batchId)
+      activate BR
+      BR --> T : Optional<ImportBatch>
+      deactivate BR
+      opt Có lô nhập
+        T -> T : canManageImportBatch(principal, batch.getSectionId())
+        activate T
+          opt Không phải ADMIN và có vai trò LECTURER
+            T -> XR : findById(sectionId)
+            activate XR
+            XR --> T : Optional<CourseSection>
+            deactivate XR
+            opt Tìm thấy lớp
+              T -> K : isAssignedLecturer(section, principal.getId())
+              activate K
+              K --> T : boolean
+              deactivate K
+            end
+          end
+        T --> T : boolean
+        deactivate T
+      end
+    T --> Auth : boolean
+    deactivate T
+  Auth --> C : boolean
+  deactivate Auth
+end
+alt ADMIN hoặc giảng viên được phân công trên lớp
+  C -> S : confirmBatch(id, principal)
+  activate S
+    group @Transactional
+      S -> S : requireBatch(batchId)
+      activate S
+        S -> O : requireValid(batchId, "batchId")
+        activate O
+        |||
+        deactivate O
+        S -> BR : findById(batchId)
+        activate BR
+        BR --> S : Optional<ImportBatch>
+        deactivate BR
+        break Không tìm thấy lô nhập
+          S --> C : ResourceNotFoundException
+          C -> E : handleResourceNotFound(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 404 · ErrorResponse
+        end
+      S --> S : ImportBatch
+      deactivate S
+      break batch.getStatus() != VALIDATED
+        S -> CP : cannotConfirmMessage(batch.getStatus())
+        activate CP
+        CP --> S : String
+        deactivate CP
+        S --> C : BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+      end
+      S -> S : requireSection(batch.getSectionId())
+      activate S
+        S -> O : requireValid(sectionId, "sectionId")
+        activate O
+        |||
+        deactivate O
+        S -> XR : findById(sectionId)
+        activate XR
+        XR --> S : Optional<CourseSection>
+        deactivate XR
+        break Không tìm thấy lớp học phần
+          S --> C : ResourceNotFoundException
+          C -> E : handleResourceNotFound(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 404 · ErrorResponse
+        end
+      S --> S : CourseSection
+      deactivate S
+      S -> S : loadAssessment(batch)
+      activate S
+        S -> AR : findById(batch.getAssessmentId())
+        activate AR
+        AR --> S : Optional<Assessment>
+        deactivate AR
+        break Không tìm thấy bài đánh giá
+          S --> C : ResourceNotFoundException
+          C -> E : handleResourceNotFound(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 404 · ErrorResponse
+        end
+      S --> S : Assessment
+      deactivate S
+      S -> S : requireScoreEntryAllowed(section, assessment)
+      activate S
+        S -> Guard : verifyScoreEntryAllowed(section, assessment)
+        activate Guard
+          break Lớp đã khóa sổ điểm hoặc cấu trúc bài đánh giá chưa khóa
+            Guard --> S : BusinessRuleViolationException
+            S --> C : BusinessRuleViolationException
+            C -> E : handleBusinessRuleViolation(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 422 · ErrorResponse
+          end
+        deactivate Guard
+      deactivate S
+      break Ghi đè nhưng thiếu lý do
+        S --> C : BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+      end
+      S -> S : runValidation(batch, assessment)
+      activate S
+        S -> Store : load(batch.getFileRef())
+        activate Store
+          Store -> Store : requireValidRef(fileRef)
+          activate Store
+          |||
+          deactivate Store
+        Store --> S : byte[]
+        deactivate Store
+        S -> Hash : sha256Hex(content)
+        activate Hash
+        Hash --> S : String
+        deactivate Hash
+        break Tệp gốc không khớp checksum đã lưu
+          S --> C : AppException
+          C -> E : handleAppException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 500 · ErrorResponse
+        end
+        S -> Files : toCsvBytes(batch.getFileRef(), content)
+        activate Files
+          opt Tệp gốc là .xlsx
+            Files -> XL : toCsv(content)
+            activate XL
+            XL --> Files : byte[]
+            deactivate XL
+          end
+        Files --> S : byte[]
+        deactivate Files
+        S -> CSV : parse(csvBytes)
+        activate CSV
+          CSV -> EC : stripBom(headerLine)
+          activate EC
+          EC --> CSV : String
+          deactivate EC
+          CSV -> EC : detectDelimiter(headerLine)
+          activate EC
+          EC --> CSV : char
+          deactivate EC
+          CSV -> EC : splitLine(headerLine, delimiter)
+          activate EC
+          EC --> CSV : List<String>
+          deactivate EC
+          CSV -> CSV : requireDistinctHeaders(headers)
+          activate CSV
+          |||
+          deactivate CSV
+          break Tệp trống, tiêu đề không hợp lệ, cột trùng hoặc quá 5000 dòng
+            CSV --> S : AppException
+            S --> C : AppException
+            C -> E : handleAppException(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 400 · ErrorResponse
+          end
+          loop Mỗi dòng không rỗng
+            CSV -> EC : splitLine(line, delimiter)
+            activate EC
+            EC --> CSV : List<String>
+            deactivate EC
+            CSV -> Row : new Row(lineNumber, cells)
+            activate Row
+            Row --> CSV : ScoreCsvParser.Row
+            deactivate Row
+          end
+          CSV -> Tbl : new Table(headers, rows)
+          activate Tbl
+          Tbl --> CSV : ScoreCsvParser.Table
+          deactivate Tbl
+        CSV --> S : ScoreCsvParser.Table
+        deactivate CSV
+        loop Mỗi cột điểm của ánh xạ
+          opt Chưa có cloId
+            S -> Res : findItem(assessment, entry.getItemId())
+            activate Res
+            Res --> S : AssessmentItem
+            deactivate Res
+          end
+          S -> Tbl : indexOf(entry.getColumn())
+          activate Tbl
+          Tbl --> S : int
+          deactivate Tbl
+          S -> S : maxScoreOf(assessment, entry.getItemId(), cloId)
+          activate S
+            break Câu hỏi hoặc CLO không còn nằm trong ma trận
+              S --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+          S --> S : double
+          deactivate S
+        end
+        S -> RR : findBySectionIdAndAssessmentId(batch.getSectionId(), batch.getAssessmentId())
+        activate RR
+        RR --> S : List<Score>
+        deactivate RR
+        loop Mỗi điểm đã lưu
+          S -> RV : key(studentId, itemId, cloId)
+          activate RV
+          RV --> S : String
+          deactivate RV
+        end
+        S -> S : enrolledStudentIdByRef(batch.getSectionId())
+        activate S
+          S -> LR : findBySectionIdAndStatus(sectionId, EnrollmentStatus.ENROLLED)
+          activate LR
+          LR --> S : List<Enrollment>
+          deactivate LR
+          S -> SR : findAllById(studentIds)
+          activate SR
+          SR --> S : List<Student>
+          deactivate SR
+        S --> S : Map<String, String>
+        deactivate S
+        S -> Tbl : indexOf(mapping.getStudentColumn())
+        activate Tbl
+        Tbl --> S : int
+        deactivate Tbl
+        alt policy == OVERWRITE
+          S -> RV : validate(table, studentIndex, mapping, columns, enrolledByRef, existingKeys, policy)
+        else Chính sách từ chối xung đột
+          S -> RV : validate(table, studentIndex, mapping, columns, enrolledByRef, existingKeys)
+        end
+        activate RV
+          loop Mỗi dòng của bảng
+            RV -> RV : validateRow(row, ctx, rowErrors, rowDrafts)
+            activate RV
+              alt Dòng có nhiều ô hơn tiêu đề
+
+              else Có thể đọc dòng
+                RV -> RV : checkStudent(row, ctx, errors)
+                activate RV
+                  RV -> RV : cellAt(row, ctx.studentIndex())
+                  activate RV
+                  RV --> RV : String hoặc null
+                  deactivate RV
+
+                RV --> RV : String hoặc null
+                deactivate RV
+                loop Mỗi cột câu hỏi–CLO
+                  RV -> RV : checkScore(row, column, studentId, ctx, errors, drafts)
+                  activate RV
+                    RV -> RV : cellAt(row, column.index())
+                    activate RV
+                    RV --> RV : String hoặc null
+                    deactivate RV
+
+                    opt Ô tồn tại và không trống
+                      RV -> RV : scoreProblem(cell, column.maxScore())
+                      activate RV
+                        opt Đúng định dạng số
+                          RV -> RV : toNumber(cell)
+                          activate RV
+                          RV --> RV : BigDecimal
+                          deactivate RV
+                        end
+                      RV --> RV : String hoặc null
+                      deactivate RV
+                    end
+
+                    opt Điểm hợp lệ và xác định được sinh viên
+                      opt Chính sách từ chối xung đột
+                        RV -> RV : key(studentId, column.itemId(), column.cloId())
+                        activate RV
+                        RV --> RV : String
+                        deactivate RV
+
+                      end
+
+                    end
+                  deactivate RV
+                end
+              end
+            deactivate RV
+          end
+          RV -> VR : new Result(rowCount, errorRowsCount, errors, drafts)
+          activate VR
+          VR --> RV : ScoreRowValidator.Result
+          deactivate VR
+        RV --> S : ScoreRowValidator.Result
+        deactivate RV
+      S --> S : ScoreRowValidator.Result
+      deactivate S
+      break Dữ liệu đã đổi và kiểm tra lại có lỗi
+        S --> C : BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+      end
+      S -> S : toStats(result)
+      activate S
+      S --> S : ImportStats
+      deactivate S
+      S -> CP : confirm(batch, section, assessment, policy, batchReason, result, stats, actor)
+      activate CP
+        CP -> Batch : setStatus(ImportBatchStatus.CONFIRMED)
+        activate Batch
+        |||
+        deactivate Batch
+        CP -> Batch : setConfirmedBy(actor.getId())
+        activate Batch
+        |||
+        deactivate Batch
+        CP -> Batch : setConfirmedAt(now)
+        activate Batch
+        |||
+        deactivate Batch
+        CP -> Batch : setStats(stats)
+        activate Batch
+        |||
+        deactivate Batch
+        CP -> BR : save(batch)
+        activate BR
+        BR --> CP : ImportBatch
+        deactivate BR
+        alt policy == OVERWRITE
+          CP -> RR : findBySectionIdAndAssessmentId(batch.getSectionId(), batch.getAssessmentId())
+          activate RR
+          RR --> CP : List<Score>
+          deactivate RR
+          loop Mỗi điểm đã lưu
+            CP -> RV : key(studentId, itemId, cloId)
+            activate RV
+            RV --> CP : String
+            deactivate RV
+          end
+          loop Mỗi dòng điểm nháp
+            CP -> RV : key(draft.studentId(), draft.itemId(), draft.cloId())
+            activate RV
+            RV --> CP : String
+            deactivate RV
+            alt Chưa có điểm
+              CP -> CP : toScore(draft, saved, assessment, actor, now)
+              activate CP
+              CP --> CP : Score
+              deactivate CP
+            else Đã có điểm
+
+              CP -> Score : setRawScore(draft.rawScore())
+              activate Score
+              |||
+              deactivate Score
+              CP -> Score : setMaxScore(draft.maxScore())
+              activate Score
+              |||
+              deactivate Score
+              CP -> Score : setImportBatchId(saved.getId())
+              activate Score
+              |||
+              deactivate Score
+              CP -> Score : setSourceRow(draft.sourceRow())
+              activate Score
+              |||
+              deactivate Score
+              CP -> Score : setUpdatedBy(actor.getId())
+              activate Score
+              |||
+              deactivate Score
+              CP -> Score : setUpdatedAt(now)
+              activate Score
+              |||
+              deactivate Score
+            end
+          end
+        else Chính sách từ chối xung đột
+          loop Mỗi điểm nháp hợp lệ
+            CP -> CP : toScore(draft, saved, assessment, actor, now)
+            activate CP
+            CP --> CP : Score
+            deactivate CP
+          end
+        end
+        opt Có điểm mới
+          CP -> RR : insert(toInsert)
+          activate RR
+          RR --> CP : List<Score>
+          deactivate RR
+        end
+        opt Có điểm ghi đè
+          CP -> RR : saveAll(toUpdate)
+          activate RR
+          RR --> CP : List<Score>
+          deactivate RR
+        end
+        opt assessmentBefore == LOCKED
+          CP -> Assess : setStatus(AssessmentStatus.SCORE_ENTERED)
+          activate Assess
+          |||
+          deactivate Assess
+        end
+        alt Có điểm mới hoặc ghi đè
+          CP -> Att : recalculateAndSave(section, assessment, now)
+          activate Att
+            Att -> CLR : findBySyllabusIdInOrderByCodeAsc([assessment.getSyllabusId()])
+            activate CLR
+            CLR --> Att : List<Clo>
+            deactivate CLR
+            Att -> LR : findBySectionIdAndStatus(section.getId(), EnrollmentStatus.ENROLLED)
+            activate LR
+            LR --> Att : List<Enrollment>
+            deactivate LR
+            Att -> RR : findBySectionIdAndAssessmentId(section.getId(), assessment.getId())
+            activate RR
+            RR --> Att : List<Score>
+            deactivate RR
+            Att -> Eng : computeAssessmentCloAttainment(section, assessment, cloMap, studentIds, assessmentScores, calculatedAt)
+            activate Eng
+              Eng -> Calc : safeList(assessment.getItems())
+              activate Calc
+              Calc --> Eng : List<AssessmentItem>
+              deactivate Calc
+              loop Mỗi câu hỏi
+                Eng -> Calc : safeList(item.getOutcomeMappings())
+                activate Calc
+                Calc --> Eng : List<OutcomeMapping>
+                deactivate Calc
+              end
+              loop Mỗi CLO có tổng điểm tối đa dương và tồn tại
+                Eng -> Eng : extractCloThreshold(clo)
+                activate Eng
+                Eng --> Eng : double
+                deactivate Eng
+                loop Mỗi sinh viên đang ghi danh
+                  alt Có bản ghi điểm của CLO
+                    Eng -> Eng : clamp01(sumScore / maxTotal)
+                    activate Eng
+                    Eng --> Eng : double
+                    deactivate Eng
+                    Eng -> Cmp : meetsThreshold(value, threshold)
+                    activate Cmp
+                    Cmp --> Eng : passed: boolean
+                    deactivate Cmp
+                  else Thiếu bản ghi điểm
+                  end
+                end
+              end
+            Eng --> Att : AssessmentAttainmentComputeResult
+            deactivate Eng
+            Att -> AVR : deleteByAssessmentId(assessment.getId())
+            activate AVR
+            |||
+            deactivate AVR
+            opt Có kết quả sinh viên
+              Att -> AVR : insert(computed.studentResults())
+              activate AVR
+              AVR --> Att : List<AssessmentCloResult>
+              deactivate AVR
+            end
+            Att -> Assess : setAttainmentSummary(computed.summary())
+            activate Assess
+            |||
+            deactivate Assess
+            Att -> AR : save(assessment)
+            activate AR
+            AR --> Att : Assessment
+            deactivate AR
+          Att --> CP : AssessmentAttainmentComputeResult
+          deactivate Att
+        else Chỉ đổi trạng thái bài đánh giá
+          opt assessmentBefore == LOCKED
+            CP -> AR : save(assessment)
+            activate AR
+            AR --> CP : Assessment
+            deactivate AR
+          end
+        end
+        CP -> CP : confirmedState(saved, assessment, toInsertCount, toUpdateCount)
+        activate CP
+        CP --> CP : Map<String, Object>
+        deactivate CP
+        CP -> AuditWriter : record(AuditAction.IMPORT_CONFIRM, entity, ..., confirmedState, auditReason, actor.getId(), null)
+        activate AuditWriter
+          AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+          activate AuditMapper
+            AuditMapper -> AuditMapper : sanitize(before)
+            activate AuditMapper
+            AuditMapper --> AuditMapper : sanitizedBefore: Object
+            deactivate AuditMapper
+            AuditMapper -> AuditMapper : sanitize(after)
+            activate AuditMapper
+            AuditMapper --> AuditMapper : sanitizedAfter: Object
+            deactivate AuditMapper
+          AuditMapper --> AuditWriter : auditLog: AuditLog
+          deactivate AuditMapper
+          AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+          activate AuditWriter
+          AuditWriter --> AuditWriter : String
+          deactivate AuditWriter
+          AuditWriter -> AuditDoc : setFacultyId(...)
+          activate AuditDoc
+          |||
+          deactivate AuditDoc
+          AuditWriter -> AuditRepo : save(auditLog)
+          activate AuditRepo
+          AuditRepo --> AuditWriter : saved: AuditLog
+          deactivate AuditRepo
+        deactivate AuditWriter
+        opt Ghi đè ít nhất một điểm
+          CP -> CP : recordScoreUpdateAudit(saved, section, assessment, actor, auditReason, insertedCount, overwrittenCount, changedCount, pendingChanges)
+          activate CP
+            opt Có mẫu thay đổi điểm
+              opt Có ID sinh viên
+                CP -> SR : findAllById(studentIds)
+                activate SR
+                SR --> CP : List<Student>
+                deactivate SR
+              end
+              opt Có ID CLO
+                CP -> CLR : findAllById(cloIds)
+                activate CLR
+                CLR --> CP : List<Clo>
+                deactivate CLR
+              end
+              opt Có ID người dùng
+                CP -> UR : findAllById(userIds)
+                activate UR
+                UR --> CP : List<User>
+                deactivate UR
+              end
+              loop Mỗi thay đổi trong mẫu
+                CP -> CP : resolveDisplayName(user)
+                activate CP
+                CP --> CP : String hoặc null
+                deactivate CP
+                CP -> CP : scoreChangeEntry(scoreId, draft, student, itemCode, clo, oldRawScore, oldUpdatedBy, oldUpdatedByName)
+                activate CP
+                CP --> CP : Map<String, Object>
+                deactivate CP
+                CP -> CP : scoreChangeEntry(scoreId, draft, student, itemCode, clo, rawScore, actorId, actorName)
+                activate CP
+                CP --> CP : Map<String, Object>
+                deactivate CP
+              end
+            end
+            CP -> CP : putAuditContext(beforeAudit, saved, section, assessment)
+            activate CP
+            |||
+            deactivate CP
+            CP -> CP : putAuditContext(afterAudit, saved, section, assessment)
+            activate CP
+            |||
+            deactivate CP
+            CP -> AuditWriter : record(AuditAction.SCORE_UPDATE, entity, beforeAudit, afterAudit, auditReason, actor.getId(), null)
+            activate AuditWriter
+              AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+              activate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(before)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedBefore: Object
+                deactivate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(after)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedAfter: Object
+                deactivate AuditMapper
+              AuditMapper --> AuditWriter : auditLog: AuditLog
+              deactivate AuditMapper
+              AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+              activate AuditWriter
+              AuditWriter --> AuditWriter : String
+              deactivate AuditWriter
+              AuditWriter -> AuditDoc : setFacultyId(...)
+              activate AuditDoc
+              |||
+              deactivate AuditDoc
+              AuditWriter -> AuditRepo : save(auditLog)
+              activate AuditRepo
+              AuditRepo --> AuditWriter : saved: AuditLog
+              deactivate AuditRepo
+            deactivate AuditWriter
+          deactivate CP
+        end
+        opt Có điểm mới hoặc ghi đè
+          CP -> CP : markAffectedCalculationRunsStale(section, policy, saved.getId(), auditReason)
+          activate CP
+          |||
+          deactivate CP
+        end
+        CP -> M : toResponse(saved)
+        activate M
+          M -> M : toDto(batch.getColumnMapping())
+          activate M
+
+          M --> M : ImportColumnMappingDto
+          deactivate M
+          M -> M : toStats(batch.getStats())
+          activate M
+
+          M --> M : ImportBatchResponse.Stats
+          deactivate M
+        M --> CP : ImportBatchResponse
+        deactivate M
+      CP --> S : ImportBatchResponse
+      deactivate CP
+    end
+  S --> C : ImportBatchResponse
+  deactivate S
+  C --> Client : HTTP 200 · ImportBatchResponse
+  activate Client
+  Client --> UI : IImportBatch
+  deactivate Client
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

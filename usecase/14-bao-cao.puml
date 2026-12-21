@@ -1,0 +1,41 @@
+@startuml
+left to right direction
+actor "Người dùng đã đăng nhập" as User
+actor "Quản trị viên" as ADMIN
+actor "Trưởng khoa" as DEAN
+actor "Phó khoa" as VICE_DEAN
+actor "Giảng viên" as LECTURER
+User <|-- ADMIN
+User <|-- DEAN
+User <|-- VICE_DEAN
+User <|-- LECTURER
+
+package "Báo cáo và phân tích" {
+  usecase "Báo cáo và phân tích" as Base
+  usecase "Sinh báo cáo chuẩn đầu ra" as BC01
+  usecase "Xem báo cáo chuẩn đầu ra" as BC02
+  usecase "Xuất báo cáo chuẩn đầu ra" as BC03
+  usecase "Phân tích đa chiều" as BC04
+  usecase "Xuất dữ liệu phân tích" as BC05
+  BC01 .up.> Base : <<extend>>
+  BC02 .up.> Base : <<extend>>
+  BC03 .up.> Base : <<extend>>
+  BC04 .up.> Base : <<extend>>
+  BC05 .up.> Base : <<extend>>
+}
+
+ADMIN -- BC01
+DEAN -- BC01
+VICE_DEAN -- BC01
+LECTURER -- BC01
+ADMIN -- BC02
+DEAN -- BC02
+VICE_DEAN -- BC02
+LECTURER -- BC02
+ADMIN -- BC03
+DEAN -- BC03
+VICE_DEAN -- BC03
+LECTURER -- BC03
+User -- BC04
+User -- BC05
+@enduml

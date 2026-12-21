@@ -1,0 +1,196 @@
+@startuml
+!pragma teoz true
+title UC_LHP06 · Xem độ bám sát chuẩn đầu ra [getAssessmentAlignment()] · Bản đầy đủ
+
+actor "Người dùng có quyền đọc lớp học phần" as A
+boundary "AssessmentAlignmentComponent" as UI
+participant "SectionService" as Client
+control "SectionAlignmentController" as AC
+control "ScopeAuthorizationServiceImpl" as Auth
+control "TeachingScopeChecker" as T
+participant "CourseSectionRepository" as R
+control "CatalogScopeChecker" as K
+participant "CourseRepository" as CR
+control "AssessmentAlignmentServiceImpl" as AS
+control "GlobalExceptionHandler" as E
+participant "CloRepository" as CLR
+participant "AssessmentRepository" as AR
+participant "CloPiLinkRepository" as LR
+participant "PiRepository" as PR
+participant "PloRepository" as PLR
+entity "AssessmentAlignmentResponse.CloAlignment" as CA
+participant "SyllabusChapterRepository" as HR
+control "SyllabusChapterServiceImpl" as CHS
+
+group Xem độ bám sát chuẩn đầu ra
+A -> UI : load()
+activate UI
+  UI -> UI : loadAlignment(this.sectionId())
+  activate UI
+    UI -> Client : getAssessmentAlignment(sectionId)
+    activate Client
+    Client --> UI : Observable<IAssessmentAlignmentResponse>
+    deactivate Client
+  deactivate UI
+deactivate UI
+Client ->> AC : getAssessmentAlignment(sectionId)
+activate AC
+note over Client, AC : GET /api/v1/sections/{sectionId}/assessment-alignment
+AC -> Auth : canAccessSection(principal, sectionId, AccessType.READ)
+activate Auth
+  Auth -> T : canAccessSection(principal, sectionId, AccessType.READ)
+  activate T
+    T -> R : findById(sectionId)
+    activate R
+    R --> T : Optional<CourseSection>
+    deactivate R
+    opt Tìm thấy lớp
+      T -> T : canAccessLoadedSection(principal, section, AccessType.READ)
+      activate T
+        opt Đang kiểm tra READ
+          T -> K : isAssignedLecturer(section, principal.getId())
+          activate K
+          K --> T : boolean
+          deactivate K
+        end
+        opt Chưa được cấp quyền đọc theo danh sách phân công
+          loop Mỗi vai trò đến khi được cấp quyền
+            T -> T : checkRoleForSection(role, principal, section)
+            activate T
+              opt Vai trò LECTURER
+                T -> K : isAssignedLecturer(section, principal.getId())
+                activate K
+                K --> T : boolean
+                deactivate K
+              end
+              opt Vai trò DEAN hoặc VICE_DEAN và có đủ định danh
+                T -> CR : findById(section.getCourseId())
+                activate CR
+                CR --> T : Optional<Course>
+                deactivate CR
+              end
+            T --> T : boolean
+            deactivate T
+          end
+        end
+      T --> T : boolean
+      deactivate T
+    end
+  T --> Auth : boolean
+  deactivate T
+Auth --> AC : boolean
+deactivate Auth
+alt Có quyền READ trên lớp
+  AC -> AS : getSectionAlignment(sectionId)
+  activate AS
+    AS -> R : findById(sectionId)
+    activate R
+    R --> AS : Optional<CourseSection>
+    deactivate R
+    break Không tìm thấy lớp
+      AS --> AC : ResourceNotFoundException
+      AC -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> AC : ResponseEntity<ErrorResponse>
+      deactivate E
+      AC --> Client : HTTP 404 · ErrorResponse
+    end
+    AS -> CLR : findBySyllabusIdOrderByCodeAsc(section.getSyllabusId())
+    activate CLR
+    CLR --> AS : List<Clo>
+    deactivate CLR
+    AS -> AR : findBySectionIdOrderByCodeAsc(sectionId)
+    activate AR
+    AR --> AS : List<Assessment>
+    deactivate AR
+    AS -> AS : loadPiContributions(section.getSyllabusId())
+    activate AS
+      AS -> LR : findBySyllabusId(syllabusId)
+      activate LR
+      LR --> AS : List<CloPiLink>
+      deactivate LR
+      AS -> PR : findAllById(piIds)
+      activate PR
+      PR --> AS : List<Pi>
+      deactivate PR
+      AS -> PLR : findAllById(ploIds)
+      activate PLR
+      PLR --> AS : List<Plo>
+      deactivate PLR
+
+    AS --> AS : Map<String, List<PiContribution>>
+    deactivate AS
+    loop Mỗi CLO của đề cương
+      AS -> AS : buildCloAlignment(clo, assessments, pisByClo)
+      activate AS
+        loop Mỗi bài đánh giá trong lớp
+          AS -> AS : safe(assessment.getItems())
+          activate AS
+          AS --> AS : List<AssessmentItem>
+          deactivate AS
+          loop Mỗi câu hỏi
+            AS -> AS : safe(item.getOutcomeMappings())
+            activate AS
+            AS --> AS : List<OutcomeMapping>
+            deactivate AS
+          end
+          opt Bài đánh giá có ánh xạ CLO này kèm điểm tối đa
+            AS -> AS : safe(assessment.getCloWeights())
+            activate AS
+            AS --> AS : List<AssessmentCloWeight>
+            deactivate AS
+          end
+        end
+
+      AS --> AS : CloAlignment
+      deactivate AS
+    end
+    loop Mỗi CLO đã tổng hợp
+      AS -> CA : setPercentage(grandTotal > 0 ? a.getPoints() / grandTotal * 100.0 : null)
+      activate CA
+      |||
+      deactivate CA
+    end
+    AS -> AS : findUncoveredChapters(clos, assessments)
+    activate AS
+      opt Đề cương có CLO
+        AS -> HR : findBySyllabusIdOrderByCodeAsc(syllabusId)
+        activate HR
+        HR --> AS : List<SyllabusChapter>
+        deactivate HR
+        AS -> AS : safe(chapters)
+        activate AS
+        AS --> AS : List<SyllabusChapter>
+        deactivate AS
+        loop Mỗi chương có CLO nhưng chưa được bài đánh giá nào tham chiếu
+          opt Cần so thứ tự mã CLO khi sắp
+            AS -> CHS : compareCloCode(a, b)
+            activate CHS
+            CHS --> AS : int
+            deactivate CHS
+          end
+        end
+      end
+    AS --> AS : List<ChapterBrief>
+    deactivate AS
+    opt Có chương chưa bao phủ
+      loop Chỉ CLO thuộc chương chưa bao phủ
+        AS -> CA : getWarnings()
+        activate CA
+        CA --> AS : List<String>
+        deactivate CA
+      end
+    end
+  AS --> AC : AssessmentAlignmentResponse
+  deactivate AS
+  AC --> Client : HTTP 200 · AssessmentAlignmentResponse
+  activate Client
+  Client --> UI : IAssessmentAlignmentResponse
+  deactivate Client
+else Không đủ quyền
+  AC --> Client : HTTP 403 · ErrorResponse
+end
+deactivate AC
+end
+
+@enduml

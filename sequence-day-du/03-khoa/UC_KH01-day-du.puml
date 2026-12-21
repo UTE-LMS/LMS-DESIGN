@@ -1,0 +1,142 @@
+@startuml
+!pragma teoz true
+title UC_KH01 · Tải danh mục khoa theo trang · Bản đầy đủ
+
+actor "Người dùng đã đăng nhập" as A
+control "createListManagerNoFilter" as Manager
+boundary "ListFacultiesComponent" as UI
+participant "FacultyService" as Client
+control "FacultyController" as C
+control "PageableValidationUtils" as Page
+control "FacultyServiceImpl" as S
+participant "FacultyRepository" as F
+participant "UserRepository" as Users
+participant "PageResponse" as PageDto
+boundary "ProfilePageComponent" as UI2
+control "ObjectIdUtils" as Id
+
+group Tải danh mục khoa theo trang
+A -> Manager : pageChange($event)
+activate Manager
+|||
+deactivate Manager
+activate UI
+UI -> Client : getFaculties(page - 1, size)
+activate Client
+Client --> UI : Observable<IPagedResults<IFaculty>>
+deactivate Client
+|||
+deactivate UI
+Client ->> C : getFaculties(page, size, search, isActive)
+activate C
+note over Client, C : GET /api/v1/faculties
+C -> Page : validate(page, size)
+activate Page
+|||
+deactivate Page
+C -> S : getFaculties(page, size, search, isActive)
+activate S
+S -> Page : validate(page, size)
+activate Page
+|||
+deactivate Page
+alt Có trạng thái và từ khóa
+  S -> F : findByIsActiveAndCodeContainingIgnoreCaseOrIsActiveAndNameContainingIgnoreCase(isActive, keyword, isActive, keyword, pageable)
+  activate F
+  F --> S : facultyPage: Page<Faculty>
+  deactivate F
+else Chỉ có trạng thái
+  S -> F : findByIsActive(isActive, pageable)
+  activate F
+  F --> S : facultyPage: Page<Faculty>
+  deactivate F
+else Chỉ có từ khóa
+  S -> F : findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase(keyword, keyword, pageable)
+  activate F
+  F --> S : facultyPage: Page<Faculty>
+  deactivate F
+else Danh mục Khoa chỉ gửi phân trang
+  S -> F : findAll(pageable)
+  activate F
+  F --> S : facultyPage: Page<Faculty>
+  deactivate F
+end
+loop Mỗi khoa của trang
+  S -> S : toResponse(faculty)
+  activate S
+    S -> Users : countByFacultyIdAndRolesIn(faculty.getId(), Role.facultyManagerRoles())
+    activate Users
+    Users --> S : pmCount: long
+    deactivate Users
+  S --> S : FacultyResponse
+  deactivate S
+end
+S -> PageDto : of(content, facultyPage.getNumber(), facultyPage.getSize(), facultyPage.getTotalElements())
+activate PageDto
+PageDto --> S : PageResponse<FacultyResponse>
+deactivate PageDto
+S --> C : PageResponse<FacultyResponse>
+deactivate S
+C --> Client : HTTP 200 · PageResponse<FacultyResponse>
+deactivate C
+activate Client
+loop Mỗi khoa trong trang
+  Client -> Client : normalizeFaculty(item)
+  activate Client
+  Client --> Client : IFaculty
+  deactivate Client
+end
+Client --> Manager : res: IPagedResults<IFaculty>
+deactivate Client
+|||
+end
+
+group Tra cứu bổ sung thông tin khoa từ hồ sơ
+opt p.facultyId && !p.facultyCode && !p.facultyName
+  UI2 -> Client : getFacultyById(p.facultyId)
+  activate UI2
+  activate Client
+  Client --> UI2 : Observable<IFaculty>
+  deactivate Client
+  deactivate UI2
+  Client ->> C : getFacultyById(id)
+  activate C
+  note over Client, C : GET /api/v1/faculties/{id}
+  C -> S : getFacultyById(id)
+  activate S
+  S -> S : requireFaculty(id)
+  activate S
+    S -> Id : requireValid(id, "facultyId")
+    activate Id
+    |||
+    deactivate Id
+    S -> F : findById(id)
+    activate F
+    F --> S : Optional<Faculty>
+    deactivate F
+  S --> S : faculty: Faculty
+  deactivate S
+  S -> S : toResponse(faculty)
+  activate S
+    S -> Users : countByFacultyIdAndRolesIn(faculty.getId(), Role.facultyManagerRoles())
+    activate Users
+    Users --> S : pmCount: long
+    deactivate Users
+  S --> S : FacultyResponse
+  deactivate S
+  S --> C : FacultyResponse
+  deactivate S
+  C --> Client : HTTP 200 · FacultyResponse
+  deactivate C
+  activate Client
+  Client -> Client : normalizeFaculty(item)
+  activate Client
+  Client --> Client : IFaculty
+  deactivate Client
+  Client --> UI2 : fac: IFaculty
+  deactivate Client
+  |||
+end
+end
+
+@enduml

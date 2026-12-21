@@ -1,0 +1,75 @@
+@startuml
+!pragma teoz true
+title UC_ND05 · Tải danh sách người dùng theo trang · Bản đầy đủ
+
+actor "Quản trị viên" as A
+control "createListManagerNoFilter" as Manager
+boundary "ListUsersComponent" as UI
+participant "UserService" as Client
+control "UserController" as C
+control "PageableValidationUtils" as PageUtil
+control "UserServiceImpl" as S
+participant "UserRepository" as R
+participant "FacultyRepository" as F
+control "UserMapperImpl" as Mapper
+participant "PageResponse" as PageDto
+
+group Tải danh sách người dùng theo trang
+A -> Manager : pageChange($event)
+activate Manager
+|||
+activate UI
+UI -> Client : filter(page - 1, size)
+activate Client
+Client --> UI : Observable<IPagedResults<IUser>>
+deactivate Client
+deactivate UI
+|||
+deactivate Manager
+Client ->> C : getUsers(page, size)
+activate C
+note over Client, C : GET /api/v1/users
+C -> PageUtil : validate(page, size)
+activate PageUtil
+|||
+deactivate PageUtil
+C -> S : getUsers(page != null ? page : 0, size != null ? size : 20)
+activate S
+S -> PageUtil : createPageable(page, size)
+activate PageUtil
+PageUtil --> S : pageable: Pageable
+deactivate PageUtil
+S -> R : findAll(pageable)
+activate R
+R --> S : userPage: Page<User>
+deactivate R
+opt facultyIds không trống && facultyRepository != null
+  S -> F : findAllById(facultyIds)
+  activate F
+  F --> S : List<Faculty>
+  deactivate F
+end
+S -> Mapper : toResponseList(users, facultyMap)
+activate Mapper
+  loop Mỗi người dùng trong trang
+    Mapper -> Mapper : toResponse(u, faculty)
+    activate Mapper
+    Mapper --> Mapper : UserResponse
+    deactivate Mapper
+  end
+Mapper --> S : content: List<UserResponse>
+deactivate Mapper
+S -> PageDto : of(content, userPage.getNumber(), userPage.getSize(), userPage.getTotalElements())
+activate PageDto
+PageDto --> S : PageResponse<UserResponse>
+deactivate PageDto
+S --> C : PageResponse<UserResponse>
+deactivate S
+C --> Client : HTTP 200 · PageResponse<UserResponse>
+deactivate C
+activate Client
+Client --> Manager : res: IPagedResults<IUser>
+deactivate Client
+end
+
+@enduml

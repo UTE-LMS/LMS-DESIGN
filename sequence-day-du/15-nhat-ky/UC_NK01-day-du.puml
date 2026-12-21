@@ -1,0 +1,528 @@
+@startuml
+!pragma teoz true
+title UC_NK01 · Mở chi tiết bản ghi nhật ký · Bản đầy đủ
+
+actor "Quản trị viên / Trưởng khoa / Phó khoa" as A
+boundary "ListAuditLogsComponent" as UI
+control "audit-diff.util.ts" as Diff
+control "list-mng-filter.builder.ts" as Mgr
+participant "AuditLogService" as Client
+control "AuditLogController" as C
+control "GlobalExceptionHandler" as E
+control "api-error.util.ts" as UIErr
+control "PageableValidationUtils" as Val
+control "AuditLogQueryServiceImpl" as S
+control "ObjectIdUtils" as Oid
+entity "UserPrincipal" as P
+entity "PageResponse" as Resp
+participant "AuditLogRepository" as R
+participant "AuditLogRepositoryCustomImpl" as Custom
+participant "UserRepository" as UR
+control "AuditLogMapperImpl" as M
+entity "Paginate" as UP
+
+group Mở chi tiết bản ghi nhật ký
+A -> UI : toggleDetail(log)
+activate UI
+  alt Bản ghi đang được chọn
+    UI -> UI : resetScoreDiffState()
+    activate UI
+      UI -> UI : cancelScoreDiffLoad()
+      activate UI
+      |||
+      deactivate UI
+    deactivate UI
+  else Chọn bản ghi khác
+    UI -> UI : resetScoreDiffState()
+    activate UI
+      UI -> UI : cancelScoreDiffLoad()
+      activate UI
+      |||
+      deactivate UI
+    deactivate UI
+    UI -> Diff : parseScoreUpdateDetail(log)
+    activate Diff
+      opt action == SCORE_UPDATE
+        Diff -> Diff : hasScoreUpdateShape(before)
+        activate Diff
+        Diff --> Diff : boolean
+        deactivate Diff
+        opt Snapshot before không có metadata
+          Diff -> Diff : hasScoreUpdateShape(after)
+          activate Diff
+          Diff --> Diff : boolean
+          deactivate Diff
+        end
+      end
+    Diff --> UI : IScoreUpdateDetail hoặc null
+    deactivate Diff
+    opt Có tóm tắt SCORE_UPDATE
+      UI -> UI : loadScoreDiffs(log.id)
+      activate UI
+        ref over UI, Diff : Xem thay đổi điểm
+      deactivate UI
+    end
+  end
+deactivate UI
+opt Đang chọn bản ghi và tóm tắt SCORE_UPDATE bằng null
+  UI -> UI : visibleDiffRows()
+  activate UI
+    UI -> UI : diffRows()
+    activate UI
+      UI -> Diff : buildDiff(selected())
+      activate Diff
+        Diff -> Diff : flattenSnapshot(log.before)
+        activate Diff
+          opt Có object lồng chưa tới MAX_FLATTEN_DEPTH
+            Diff -> Diff : flattenSnapshot(v, fullKey, depth + 1, out)
+            activate Diff
+            Diff --> Diff : Record<string, unknown>
+            deactivate Diff
+          end
+        Diff --> Diff : Record<string, unknown>
+        deactivate Diff
+        Diff -> Diff : flattenSnapshot(log.after)
+        activate Diff
+          opt Có object lồng chưa tới MAX_FLATTEN_DEPTH
+            Diff -> Diff : flattenSnapshot(v, fullKey, depth + 1, out)
+            activate Diff
+            Diff --> Diff : Record<string, unknown>
+            deactivate Diff
+          end
+        Diff --> Diff : Record<string, unknown>
+        deactivate Diff
+        loop Mỗi khóa có ở một trong hai bản chụp
+          Diff -> Diff : formatAuditFieldLabel(key)
+          activate Diff
+          Diff --> Diff : string
+          deactivate Diff
+          Diff -> Diff : formatAuditValue(beforeVal, key, collection)
+          activate Diff
+          Diff --> Diff : string
+          deactivate Diff
+          Diff -> Diff : formatAuditValue(afterVal, key, collection)
+          activate Diff
+          Diff --> Diff : string
+          deactivate Diff
+        end
+      Diff --> UI : IAuditDiffRow[]
+      deactivate Diff
+    UI --> UI : IAuditDiffRow[]
+    deactivate UI
+  UI --> UI : IAuditDiffRow[]
+  deactivate UI
+end
+opt Có đủ hai ảnh chụp và có trường khác nhau
+  ref over UI, Diff : visibleDiffRows() đọc showOnlyChanged khi đổi lựa chọn hiển thị
+end
+end
+
+group Tra cứu nhật ký kiểm toán
+alt Mở màn hình
+  A -> UI : constructor()
+  activate UI
+    UI -> Mgr : createListManagerFilter(fetchDataFn)
+    activate Mgr
+    Mgr --> UI : manager
+    deactivate Mgr
+  deactivate UI
+else Áp dụng bộ lọc
+  A -> UI : search()
+  activate UI
+    break fromDate sau toDate · đặt rangeError
+    end
+    UI -> UI : resetScoreDiffState()
+    activate UI
+      UI -> UI : cancelScoreDiffLoad()
+      activate UI
+      |||
+      deactivate UI
+    deactivate UI
+    UI -> Mgr : applySearch(true)
+    activate Mgr
+    |||
+    deactivate Mgr
+  deactivate UI
+else Đặt lại bộ lọc
+  A -> UI : reset()
+  activate UI
+    UI -> UI : resetScoreDiffState()
+    activate UI
+      UI -> UI : cancelScoreDiffLoad()
+      activate UI
+      |||
+      deactivate UI
+    deactivate UI
+    UI -> Mgr : resetFilter()
+    activate Mgr
+      Mgr -> Mgr : applySearch(true)
+      activate Mgr
+      |||
+      deactivate Mgr
+    deactivate Mgr
+  deactivate UI
+else Đổi trang/kích thước
+  A -> Mgr : pageChange(pageConfig)
+  activate Mgr
+  |||
+  deactivate Mgr
+else Thử lại
+  A -> Mgr : triggerReload()
+  activate Mgr
+  |||
+  deactivate Mgr
+end
+Mgr -> UI : fetchDataFn(query.filter, query.page, query.size, query.sort, query.column)
+activate UI
+  UI -> Client : filter(filter, page - 1, size)
+  activate Client
+  Client --> UI : Observable<IPagedResults<IAuditLog>>
+  deactivate Client
+UI --> Mgr : Observable<IPagedResults<IAuditLog>>
+deactivate UI
+Client ->> C : getAuditLogs(action, entity, entityId, userId, facultyId, from, to, page, size, principal)
+activate C
+note over Client, C : GET /api/v1/audit-logs
+break Mẫu ObjectId, độ dài hoặc khoảng phân trang không hợp lệ
+  C -> E : handleConstraintViolation(ex, request)
+  activate E
+
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+  UI --> Mgr : HttpErrorResponse
+  activate Mgr
+  Mgr -> UIErr : toUserError(err)
+  activate UIErr
+  UIErr --> Mgr : IUserError
+  deactivate UIErr
+  deactivate Mgr
+  activate UI
+  UI -> UIErr : buildReadError(message, options)
+  activate UIErr
+  UIErr --> UI : IUserError
+  deactivate UIErr
+  deactivate UI
+end
+break Không chuyển được action, mốc thời gian, page hoặc size về kiểu khai báo
+  C -> E : handleMethodArgumentTypeMismatch(ex, request)
+  activate E
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+  UI --> Mgr : HttpErrorResponse
+  activate Mgr
+  Mgr -> UIErr : toUserError(err)
+  activate UIErr
+  UIErr --> Mgr : IUserError
+  deactivate UIErr
+  deactivate Mgr
+  activate UI
+  UI -> UIErr : buildReadError(message, options)
+  activate UIErr
+  UIErr --> UI : IUserError
+  deactivate UIErr
+  deactivate UI
+end
+C -> Val : validate(page, size)
+activate Val
+|||
+deactivate Val
+C -> S : searchAuditLogs(userId, facultyId, entity, entityId, action, from, to, effectivePage, effectiveSize, principal)
+activate S
+  S -> Val : createPageable(page, size)
+  activate Val
+    Val -> Val : validate(effectivePage, effectiveSize)
+    activate Val
+    |||
+    deactivate Val
+  Val --> S : Pageable
+  deactivate Val
+  break from và to có đủ và from sau to
+    S --> C : throw PageableValidationException
+    C -> E : handlePageableValidation(ex, request)
+    activate E
+    E --> C : ResponseEntity<ErrorResponse>
+    deactivate E
+    C --> Client : HTTP 400 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+    UI --> Mgr : HttpErrorResponse
+    activate Mgr
+    Mgr -> UIErr : toUserError(err)
+    activate UIErr
+    UIErr --> Mgr : IUserError
+    deactivate UIErr
+    deactivate Mgr
+    activate UI
+    UI -> UIErr : buildReadError(message, options)
+    activate UIErr
+    UIErr --> UI : IUserError
+    deactivate UIErr
+    deactivate UI
+  end
+  opt Có cleanFacultyId
+    S -> Oid : requireValid(cleanFacultyId, "facultyId")
+    activate Oid
+      break ID không đúng định dạng ObjectId
+        Oid --> C : throw AppException
+        C -> E : handleAppException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 400 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+        UI --> Mgr : HttpErrorResponse
+        activate Mgr
+        Mgr -> UIErr : toUserError(err)
+        activate UIErr
+        UIErr --> Mgr : IUserError
+        deactivate UIErr
+        deactivate Mgr
+        activate UI
+        UI -> UIErr : buildReadError(message, options)
+        activate UIErr
+        UIErr --> UI : IUserError
+        deactivate UIErr
+        deactivate UI
+      end
+    deactivate Oid
+  end
+  opt Có principal
+    S -> P : isAdmin()
+    activate P
+    P --> S : boolean
+    deactivate P
+    opt Không phải ADMIN
+      S -> P : isFacultyManager()
+      activate P
+      P --> S : boolean
+      deactivate P
+      break Vai trò không phải ADMIN hay lãnh đạo khoa
+        S --> C : throw AccessDeniedException
+        C -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+        UI --> Mgr : HttpErrorResponse
+        activate Mgr
+        Mgr -> UIErr : toUserError(err)
+        activate UIErr
+        UIErr --> Mgr : IUserError
+        deactivate UIErr
+        deactivate Mgr
+        activate UI
+        UI -> UIErr : buildReadError(message, options)
+        activate UIErr
+        UIErr --> UI : IUserError
+        deactivate UIErr
+        deactivate UI
+      end
+      S -> P : getFacultyId()
+      activate P
+      P --> S : String facultyId hoặc null
+      deactivate P
+      break Có khoa được gán và bộ lọc chỉ định khoa khác
+        S --> C : throw AccessDeniedException
+        C -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+        UI --> Mgr : HttpErrorResponse
+        activate Mgr
+        Mgr -> UIErr : toUserError(err)
+        activate UIErr
+        UIErr --> Mgr : IUserError
+        deactivate UIErr
+        deactivate Mgr
+        activate UI
+        UI -> UIErr : buildReadError(message, options)
+        activate UIErr
+        UIErr --> UI : IUserError
+        deactivate UIErr
+        deactivate UI
+      end
+    end
+  end
+  alt Lãnh đạo khoa chưa có Khoa
+    S -> Resp : of([], page, size, 0L)
+    activate Resp
+    Resp --> S : PageResponse<AuditLogResponse>
+    deactivate Resp
+  else Có phạm vi đọc · ADMIN nhận bộ lọc, lãnh đạo khoa dùng khoa của tài khoản
+    S -> R : searchLogs(userId, effectiveFacultyId, entityCollection, entityId, action, from, to, pageable)
+    activate R
+      R -> Custom : searchLogs(userId, effectiveFacultyId, entityCollection, entityId, action, from, to, pageable)
+      activate Custom
+        Custom -> Custom : buildQuery(userId, facultyId, collection, entityId, action, from, to)
+        activate Custom
+        Custom --> Custom : Query
+        deactivate Custom
+      Custom --> R : Page<AuditLog>
+      deactivate Custom
+    R --> S : Page<AuditLog>
+    deactivate R
+    opt Có actorIds để tra cứu
+      S -> UR : findAllById(actorIds)
+      activate UR
+      UR --> S : List<User>
+      deactivate UR
+    end
+    loop Mỗi bản ghi trong trang
+      S -> M : toResponse(logItem, actor)
+      activate M
+        M -> M : sanitize(auditLog.getBefore())
+        activate M
+          alt Map
+            M -> M : sanitizeMap(map)
+            activate M
+              loop Mỗi trường của bản chụp
+                M -> M : isSensitiveKey(key)
+                activate M
+                M --> M : boolean
+                deactivate M
+                opt Trường là Map, hoặc phần tử Map trong danh sách, và không thuộc diện che
+                  M -> M : sanitizeMap(nestedMap)
+                  activate M
+                  M --> M : Map<String, Object>
+                  deactivate M
+                end
+              end
+            M --> M : Map<String, Object>
+            deactivate M
+          else Collection
+            loop Mỗi phần tử
+              M -> M : sanitize(item)
+              activate M
+              M --> M : Object
+              deactivate M
+            end
+          else Giá trị khác null và không là Map/Collection
+            M -> M : isScalar(input)
+            activate M
+            M --> M : boolean
+            deactivate M
+            opt Không phải giá trị đơn
+              M -> M : sanitizeMap(map)
+              activate M
+                loop Mỗi trường của bản chụp
+                  M -> M : isSensitiveKey(key)
+                  activate M
+                  M --> M : boolean
+                  deactivate M
+                  opt Trường là Map, hoặc phần tử Map trong danh sách, và không thuộc diện che
+                    M -> M : sanitizeMap(nestedMap)
+                    activate M
+                    M --> M : Map<String, Object>
+                    deactivate M
+                  end
+                end
+              M --> M : Map<String, Object>
+              deactivate M
+            end
+          else Bản chụp null
+          else Bắt Exception khi chuyển đổi · trả Map chứa SANITIZATION_FALLBACK
+          end
+        M --> M : Object dạng Map hoặc null
+        deactivate M
+        M -> M : sanitize(auditLog.getAfter())
+        activate M
+          alt Map
+            M -> M : sanitizeMap(map)
+            activate M
+              loop Mỗi trường của bản chụp
+                M -> M : isSensitiveKey(key)
+                activate M
+                M --> M : boolean
+                deactivate M
+                opt Trường là Map, hoặc phần tử Map trong danh sách, và không thuộc diện che
+                  M -> M : sanitizeMap(nestedMap)
+                  activate M
+                  M --> M : Map<String, Object>
+                  deactivate M
+                end
+              end
+            M --> M : Map<String, Object>
+            deactivate M
+          else Collection
+            loop Mỗi phần tử
+              M -> M : sanitize(item)
+              activate M
+              M --> M : Object
+              deactivate M
+            end
+          else Giá trị khác null và không là Map/Collection
+            M -> M : isScalar(input)
+            activate M
+            M --> M : boolean
+            deactivate M
+            opt Không phải giá trị đơn
+              M -> M : sanitizeMap(map)
+              activate M
+                loop Mỗi trường của bản chụp
+                  M -> M : isSensitiveKey(key)
+                  activate M
+                  M --> M : boolean
+                  deactivate M
+                  opt Trường là Map, hoặc phần tử Map trong danh sách, và không thuộc diện che
+                    M -> M : sanitizeMap(nestedMap)
+                    activate M
+                    M --> M : Map<String, Object>
+                    deactivate M
+                  end
+                end
+              M --> M : Map<String, Object>
+              deactivate M
+            end
+          else Bản chụp null
+          else Bắt Exception khi chuyển đổi · trả Map chứa SANITIZATION_FALLBACK
+          end
+        M --> M : Object dạng Map hoặc null
+        deactivate M
+        opt action == SCORE_UPDATE
+          M -> M : stripScoreChanges(sanitizedBefore)
+          activate M
+          M --> M : Object
+          deactivate M
+          M -> M : stripScoreChanges(sanitizedAfter)
+          activate M
+          M --> M : Object
+          deactivate M
+        end
+
+      M --> S : AuditLogResponse
+      deactivate M
+    end
+    S -> Resp : of(content, result.getNumber(), result.getSize(), result.getTotalElements())
+    activate Resp
+    Resp --> S : PageResponse<AuditLogResponse>
+    deactivate Resp
+  end
+S --> C : PageResponse<AuditLogResponse>
+deactivate S
+C --> Client : HTTP 200 · PageResponse<AuditLogResponse>
+deactivate C
+Client --> UI : IPagedResults<IAuditLog>
+UI --> Mgr : IPagedResults<IAuditLog>
+UI -> Mgr : listData()
+activate Mgr
+  Mgr -> UP : new Paginate<T>()
+  activate UP
+  UP --> Mgr : Paginate<IAuditLog>
+  deactivate UP
+Mgr --> UI : Paginate<IAuditLog>
+deactivate Mgr
+loop Mỗi dòng danh sách
+  UI -> UI : actorLabel(log)
+  activate UI
+  UI --> UI : string
+  deactivate UI
+end
+end
+
+@enduml

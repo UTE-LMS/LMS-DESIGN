@@ -1,0 +1,264 @@
+@startuml
+!pragma teoz true
+title UC_KH05 · Tải mẫu nhập danh sách khoa · Bản đầy đủ
+
+actor "Quản trị viên" as A
+boundary "CsvImportModalComponent" as Modal
+boundary "ListFacultiesComponent" as UI
+participant "FacultyService" as Client
+control "FacultyController" as C
+control "FacultyServiceImpl" as S
+participant "AssessmentScoreTemplate" as TemplateDto
+control "ImportTemplateResponses" as Resp
+control "XlsxCsvConverter" as TemplateXlsx
+control "CsvTextParser" as Csv
+control "ImportFiles" as FileInput
+participant "FacultyRepository" as F
+control "CsvBestEffortImportSupport" as Batch
+control "ImportErrorLimitUtils" as ErrorLimit
+control "AuditLogHelper" as AuditHelper
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+control "createListManagerNoFilter" as Manager
+
+group Tải mẫu nhập danh sách khoa
+A -> Modal : downloadTemplate(format)
+activate Modal
+Modal -> UI : downloadFacultyTemplate(format)
+activate UI
+  UI -> Client : downloadImportTemplate(format)
+  activate Client
+  Client --> UI : Observable<Blob>
+  deactivate Client
+UI --> Modal : Observable<Blob>
+deactivate UI
+|||
+deactivate Modal
+Client ->> C : getImportTemplateCsv(format)
+activate C
+note over Client, C : GET /api/v1/faculties/import-template
+C -> S : generateTemplateCsv()
+activate S
+  S -> TemplateDto : AssessmentScoreTemplate("faculties-template.csv", ...)
+  activate TemplateDto
+  TemplateDto --> S : AssessmentScoreTemplate
+  deactivate TemplateDto
+S --> C : template: AssessmentScoreTemplate
+deactivate S
+C -> Resp : of(template, format)
+activate Resp
+  opt normalized == "xlsx"
+    Resp -> TemplateXlsx : fromCsv(content)
+    activate TemplateXlsx
+    TemplateXlsx --> Resp : byte[]
+    deactivate TemplateXlsx
+    Resp -> Resp : withExtension(fileName, ImportFiles.XLSX_EXTENSION)
+    activate Resp
+    Resp --> Resp : String
+    deactivate Resp
+  end
+Resp --> C : ResponseEntity<byte[]>
+deactivate Resp
+C --> Client : HTTP 200 · byte[]
+deactivate C
+activate Client
+Client --> Modal : blob: Blob
+deactivate Client
+|||
+end
+
+group Nhập và kiểm tra từng dòng danh sách khoa
+A -> Modal : submitImport()
+activate Modal
+alt Chưa chọn tệp
+  |||
+  deactivate Modal
+else Tệp đã được chọn
+  Modal -> UI : importFacultyCsv(file)
+  activate Modal
+  activate UI
+  UI -> Client : importFaculties(file)
+  activate Client
+  Client --> UI : Observable<ICsvImportResultResponse>
+  deactivate Client
+  UI --> Modal : Observable<ICsvImportResultResponse>
+  deactivate UI
+  |||
+  deactivate Modal
+  Client ->> C : importFaculties(file)
+  activate C
+  note over Client, C : POST /api/v1/faculties/import
+  C -> S : importFaculties(file)
+  activate S
+  S -> Csv : read(file)
+  activate Csv
+  alt Tệp trống
+    Csv --> S : throw BusinessRuleViolationException
+    deactivate Csv
+    S --> C : throw BusinessRuleViolationException
+    deactivate S
+    C --> Client : HTTP 422 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> Modal : err: HttpErrorResponse
+    deactivate Client
+    |||
+  else Tệp đọc được và có các cột bắt buộc
+    activate C
+    activate S
+    activate Csv
+      Csv -> FileInput : toCsvBytes(file)
+      activate FileInput
+        FileInput -> FileInput : toCsvBytes(file.getOriginalFilename(), file.getBytes())
+        activate FileInput
+          opt Tệp .xlsx hợp lệ
+            FileInput -> TemplateXlsx : toCsv(content)
+            activate TemplateXlsx
+            TemplateXlsx --> FileInput : byte[]
+            deactivate TemplateXlsx
+          end
+        FileInput --> FileInput : byte[]
+        deactivate FileInput
+      FileInput --> Csv : byte[]
+      deactivate FileInput
+      Csv -> Csv : readBytes(csv)
+      activate Csv
+      Csv --> Csv : ParsedCsv
+      deactivate Csv
+    Csv --> S : parsed: ParsedCsv
+    deactivate Csv
+    S -> Csv : requireColumns(parsed.headerIndex(), "code", "name")
+    activate Csv
+    |||
+    deactivate Csv
+    loop Mỗi dòng dữ liệu
+      S -> Csv : cell(parsed.headerIndex(), row, "code")
+      activate Csv
+      Csv --> S : String
+      deactivate Csv
+      S -> Csv : cell(parsed.headerIndex(), row, "name")
+      activate Csv
+      Csv --> S : String
+      deactivate Csv
+      S -> Csv : cell(parsed.headerIndex(), row, "description")
+      activate Csv
+      Csv --> S : String
+      deactivate Csv
+      opt Mã và tên không rỗng, mã chưa xuất hiện trong tệp
+        S -> F : existsByCode(code)
+        activate F
+        F --> S : boolean
+        deactivate F
+        opt Mã chưa tồn tại và tên chưa xuất hiện trong tệp
+          S -> F : existsByName(name)
+          activate F
+          F --> S : boolean
+          deactivate F
+        end
+      end
+      alt Dòng rỗng hoặc bị trùng dữ liệu
+      else Dòng hợp lệ và không trùng
+        S -> F : save(faculty)
+        activate F
+        alt Trùng dữ liệu lúc lưu
+          F --> S : throw DuplicateKeyException
+        else Lưu thành công
+          F --> S : Faculty
+        end
+        deactivate F
+      end
+    end
+    S -> Batch : buildAndAudit(auditService, totalRows, successCount, errors, AuditAction.IMPORT, "faculties", "batch", "Import CSV khoa")
+    activate Batch
+      Batch -> Batch : buildResult(totalRows, successCount, errors)
+      activate Batch
+        Batch -> ErrorLimit : totalCount(errors)
+        activate ErrorLimit
+        ErrorLimit --> Batch : totalErrorCount: int
+        deactivate ErrorLimit
+        Batch -> ErrorLimit : isTruncated(errors)
+        activate ErrorLimit
+        ErrorLimit --> Batch : boolean
+        deactivate ErrorLimit
+        Batch -> ErrorLimit : truncate(errors)
+        activate ErrorLimit
+        ErrorLimit --> Batch : List<RowError>
+        deactivate ErrorLimit
+      Batch --> Batch : result: CsvImportResultResponse
+      deactivate Batch
+      Batch -> AuditHelper : record(auditService, action, collection, entityId, null, result, reason)
+      activate AuditHelper
+        opt auditService != null && id != null && id không trống
+          AuditHelper -> AuditWriter : record(action, entity, before, after, reason)
+          activate AuditWriter
+            AuditWriter -> AuditWriter : resolveCurrentUserId()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : userId: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : resolveClientIp()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : ip: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+            activate AuditWriter
+              AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+              activate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(before)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedBefore: Object
+                deactivate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(after)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedAfter: Object
+                deactivate AuditMapper
+              AuditMapper --> AuditWriter : auditLog: AuditLog
+              deactivate AuditMapper
+              AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+              activate AuditWriter
+              AuditWriter --> AuditWriter : String
+              deactivate AuditWriter
+              AuditWriter -> AuditDoc : setFacultyId(...)
+              activate AuditDoc
+              |||
+              deactivate AuditDoc
+              AuditWriter -> AuditRepo : save(auditLog)
+              activate AuditRepo
+              AuditRepo --> AuditWriter : saved: AuditLog
+              deactivate AuditRepo
+            |||
+            deactivate AuditWriter
+          |||
+          deactivate AuditWriter
+        end
+      |||
+      deactivate AuditHelper
+    Batch --> S : CsvImportResultResponse
+    deactivate Batch
+    S --> C : CsvImportResultResponse
+    deactivate S
+    C --> Client : HTTP 200 · CsvImportResultResponse
+    deactivate C
+    activate Client
+    Client --> Modal : res: ICsvImportResultResponse
+    deactivate Client
+    |||
+    opt res.successCount > 0
+      activate Modal
+      Modal -> UI : onImportSuccess()
+      activate UI
+        UI -> Manager : triggerReload()
+        activate Manager
+        |||
+        deactivate Manager
+      |||
+      deactivate UI
+      |||
+      deactivate Modal
+    end
+  end
+end
+end
+
+@enduml

@@ -1,0 +1,357 @@
+@startuml
+!pragma teoz true
+title UC_SV02 · Đổi trạng thái một sinh viên [updateStatus()] · Bản đầy đủ
+
+actor "Quản trị viên, Trưởng khoa hoặc Phó khoa" as A
+boundary "ListStudentsComponent" as UI
+participant "StudentService" as Client
+control "StudentController" as C
+entity "StudentStatusUpdateRequest" as Q
+control "StudentServiceImpl" as S
+participant "ObjectIdUtils" as O
+participant "StudentRepository" as R
+control "GlobalExceptionHandler" as E
+participant "principal:UserPrincipal" as Principal
+entity "student:Student" as Student
+control "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+entity "StudentBatchStatusUpdateRequest" as BQ
+
+group Đổi trạng thái một sinh viên
+A -> UI : changeSingleStatus(student, targetStatus)
+activate UI
+  UI -> Client : updateStatus(student.id, targetStatus)
+  activate Client
+  Client --> UI : Observable<IStudent>
+  deactivate Client
+deactivate UI
+Client ->> C : updateStudentStatus(id, request, principal)
+activate C
+note over Client, C : PUT /api/v1/students/{id}/status
+alt Vai trò ADMIN hoặc DEAN hoặc VICE_DEAN
+  C -> Q : getStatus()
+  activate Q
+  Q --> C : StudentStatus
+  deactivate Q
+  C -> S : updateStudentStatus(id, request, principal)
+  activate S
+    S -> O : requireValid(id, "studentId")
+    activate O
+    |||
+    deactivate O
+    S -> R : findById(id)
+    activate R
+    R --> S : Optional<Student>
+    deactivate R
+    break Không tìm thấy sinh viên
+      S --> C : ResourceNotFoundException
+      C -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client : HTTP 404 · ErrorResponse
+    end
+    S -> S : verifyFacultyScopeForWrite(principal, student)
+    activate S
+      opt principal != null
+        S -> Principal : isAdmin()
+        activate Principal
+        Principal --> S : boolean
+        deactivate Principal
+        opt Không phải ADMIN
+          S -> Principal : isFacultyManager()
+          activate Principal
+          Principal --> S : boolean
+          deactivate Principal
+          break Không có vai trò quản lý khoa
+            S --> C : AccessDeniedException
+            C -> E : handleAccessDeniedException(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 403 · ErrorResponse
+          end
+          break Chưa có khoa hoặc sinh viên ngoài khoa quản lý
+            S --> C : AccessDeniedException
+            C -> E : handleAccessDeniedException(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 403 · ErrorResponse
+          end
+        end
+      end
+    deactivate S
+    S -> Q : getStatus()
+    activate Q
+    Q --> S : StudentStatus
+    deactivate Q
+    alt previous == target
+      S -> S : toResponse(student)
+      activate S
+      S --> S : StudentResponse
+      deactivate S
+    else Trạng thái thay đổi
+      S -> Student : setStatus(target)
+      activate Student
+      |||
+      deactivate Student
+      S -> Student : setUpdatedAt(now)
+      activate Student
+      |||
+      deactivate Student
+      S -> R : save(student)
+      activate R
+      R --> S : Student
+      deactivate R
+      S -> S : buildStudentAuditAfter(saved)
+      activate S
+      S --> S : Map<String, Object>
+      deactivate S
+      S -> Au : record(auditService, AuditAction.STATUS_CHANGE, "students", saved.getId(), before, after, null)
+      activate Au
+        opt auditService != null && id != null && id không trống
+          Au -> AuditWriter : record(action, entity, before, after, reason)
+          activate AuditWriter
+            AuditWriter -> AuditWriter : resolveCurrentUserId()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : userId: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : resolveClientIp()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : ip: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+            activate AuditWriter
+              AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+              activate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(before)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedBefore: Object
+                deactivate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(after)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedAfter: Object
+                deactivate AuditMapper
+              AuditMapper --> AuditWriter : auditLog: AuditLog
+              deactivate AuditMapper
+              AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+              activate AuditWriter
+              AuditWriter --> AuditWriter : String
+              deactivate AuditWriter
+              AuditWriter -> AuditDoc : setFacultyId(...)
+              activate AuditDoc
+              |||
+              deactivate AuditDoc
+              AuditWriter -> AuditRepo : save(auditLog)
+              activate AuditRepo
+              AuditRepo --> AuditWriter : saved: AuditLog
+              deactivate AuditRepo
+            |||
+            deactivate AuditWriter
+          |||
+          deactivate AuditWriter
+        end
+      deactivate Au
+      S -> S : toResponse(saved)
+      activate S
+      S --> S : StudentResponse
+      deactivate S
+    end
+  S --> C : StudentResponse
+  deactivate S
+  C --> Client : HTTP 200 · StudentResponse
+  activate Client
+  Client --> UI : IStudent
+  deactivate Client
+else Vai trò không được phép ghi
+  C -> E : handleAccessDeniedException(ex, request)
+  activate E
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+group Đổi trạng thái hàng loạt
+A -> UI : confirmBatchStatusUpdate()
+activate UI
+  UI -> UI : executeBatchStatusUpdate(ids, target)
+  activate UI
+    UI -> Client : batchUpdateStatus(ids, target)
+    activate Client
+    Client --> UI : Observable<IStudentBatchStatusUpdateResponse>
+    deactivate Client
+  deactivate UI
+deactivate UI
+Client ->> C : updateStudentsStatusBatch(request, principal)
+activate C
+note over Client, C : PUT /api/v1/students/status
+alt Vai trò ADMIN hoặc DEAN hoặc VICE_DEAN
+  C -> BQ : getStudentIds()
+  activate BQ
+  BQ --> C : List<String>
+  deactivate BQ
+  C -> BQ : getStatus()
+  activate BQ
+  BQ --> C : StudentStatus
+  deactivate BQ
+  C -> S : updateStudentsStatusBatch(request, principal)
+  activate S
+    S -> BQ : getStudentIds()
+    activate BQ
+    BQ --> S : List<String>
+    deactivate BQ
+    loop Mỗi ID sau khi loại trùng
+      S -> O : requireValid(id, "studentId")
+      activate O
+      |||
+      deactivate O
+    end
+    S -> R : findAllById(uniqueIds)
+    activate R
+    R --> S : List<Student>
+    deactivate R
+    break Một hoặc nhiều ID sinh viên không tồn tại
+      S --> C : ResourceNotFoundException
+      C -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client : HTTP 404 · ErrorResponse
+    end
+    loop Kiểm tra toàn bộ sinh viên tìm được trước khi cập nhật
+      S -> S : verifyFacultyScopeForWrite(principal, student)
+      activate S
+        opt principal != null
+          S -> Principal : isAdmin()
+          activate Principal
+          Principal --> S : boolean
+          deactivate Principal
+          opt Không phải ADMIN
+            S -> Principal : isFacultyManager()
+            activate Principal
+            Principal --> S : boolean
+            deactivate Principal
+            break Không có vai trò quản lý khoa
+              S --> C : AccessDeniedException
+              C -> E : handleAccessDeniedException(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 403 · ErrorResponse
+            end
+            break Chưa có khoa hoặc sinh viên ngoài khoa quản lý
+              S --> C : AccessDeniedException
+              C -> E : handleAccessDeniedException(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 403 · ErrorResponse
+            end
+          end
+        end
+      deactivate S
+    end
+    S -> BQ : getStatus()
+    activate BQ
+    BQ --> S : StudentStatus
+    deactivate BQ
+    loop Mỗi sinh viên khác trạng thái đích
+      S -> Student : setStatus(targetStatus)
+      activate Student
+      |||
+      deactivate Student
+      S -> Student : setUpdatedAt(now)
+      activate Student
+      |||
+      deactivate Student
+    end
+    opt changed không rỗng
+      S -> R : saveAll(changed)
+      activate R
+      R --> S : List<Student>
+      deactivate R
+      S -> Au : record(auditService, AuditAction.STATUS_CHANGE, "students", "batch", null, auditAfter, "Cập nhật trạng thái hàng loạt sinh viên")
+      activate Au
+        opt auditService != null && id != null && id không trống
+          Au -> AuditWriter : record(action, entity, before, after, reason)
+          activate AuditWriter
+            AuditWriter -> AuditWriter : resolveCurrentUserId()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : userId: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : resolveClientIp()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : ip: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+            activate AuditWriter
+              AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+              activate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(before)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedBefore: Object
+                deactivate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(after)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedAfter: Object
+                deactivate AuditMapper
+              AuditMapper --> AuditWriter : auditLog: AuditLog
+              deactivate AuditMapper
+              AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+              activate AuditWriter
+              AuditWriter --> AuditWriter : String
+              deactivate AuditWriter
+              AuditWriter -> AuditDoc : setFacultyId(...)
+              activate AuditDoc
+              |||
+              deactivate AuditDoc
+              AuditWriter -> AuditRepo : save(auditLog)
+              activate AuditRepo
+              AuditRepo --> AuditWriter : saved: AuditLog
+              deactivate AuditRepo
+            |||
+            deactivate AuditWriter
+          |||
+          deactivate AuditWriter
+        end
+      deactivate Au
+    end
+    loop Mỗi sinh viên trong yêu cầu
+      S -> S : toResponse(student)
+      activate S
+      S --> S : StudentResponse
+      deactivate S
+    end
+  S --> C : StudentBatchStatusUpdateResponse
+  deactivate S
+  C --> Client : HTTP 200 · StudentBatchStatusUpdateResponse
+  activate Client
+  Client --> UI : IStudentBatchStatusUpdateResponse
+  deactivate Client
+  activate UI
+  UI -> UI : clearSelection()
+  activate UI
+  |||
+  deactivate UI
+  UI -> UI : loadStudents()
+  activate UI
+  |||
+  deactivate UI
+  deactivate UI
+else Vai trò không được phép ghi
+  C -> E : handleAccessDeniedException(ex, request)
+  activate E
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

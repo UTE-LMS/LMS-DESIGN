@@ -1,0 +1,209 @@
+@startuml
+!pragma teoz true
+title UC_TK02 · Đăng nhập bằng Google · Bản đầy đủ
+
+actor "Khách" as A
+actor "Google" as G
+boundary "LoginComponent" as UI
+participant "AuthService" as Client
+control "AuthController" as C
+control "AuthServiceImpl" as S
+control "GoogleIdTokenVerifierImpl" as GoogleVerifier
+control "StringNormalizationUtils" as N
+participant "UserRepository" as R
+control "AuditServiceImpl" as Audit
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+
+group Đăng nhập bằng Google
+A -> UI : signInWithGoogle()
+activate UI
+UI -> UI : setupGoogleStream()
+activate UI
+|||
+deactivate UI
+opt authState phát idToken từ Google
+  UI -> Client : loginWithGoogle(idToken)
+  activate UI
+  activate Client
+  Client --> UI : Observable<ILoginResponse>
+  deactivate Client
+  deactivate UI
+  Client ->> C : loginWithGoogle(request, httpRequest)
+  activate C
+  note over Client, C : POST /api/v1/auth/google
+  C -> S : loginWithGoogle(request, httpRequest)
+  activate S
+  S -> GoogleVerifier : verify(request.getIdToken())
+  activate GoogleVerifier
+  alt Đăng nhập Google chưa được cấu hình
+    GoogleVerifier --> S : throw BusinessRuleViolationException
+    deactivate GoogleVerifier
+    S --> C : throw BusinessRuleViolationException
+    deactivate S
+    C --> Client : HTTP 422 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> UI : err: HttpErrorResponse
+    deactivate Client
+    activate UI
+    UI -> UI : showLoginError(err)
+    activate UI
+    |||
+    deactivate UI
+    UI -> UI : forgetGoogleUser()
+    activate UI
+    |||
+    deactivate UI
+    |||
+    deactivate UI
+    |||
+  else Thông tin xác thực Google không hợp lệ
+    activate C
+    activate S
+    activate GoogleVerifier
+    GoogleVerifier --> S : throw BadCredentialsException
+    deactivate GoogleVerifier
+    S --> C : throw BadCredentialsException
+    deactivate S
+    C --> Client : HTTP 401 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> UI : err: HttpErrorResponse
+    deactivate Client
+    activate UI
+    UI -> UI : showLoginError(err)
+    activate UI
+    |||
+    deactivate UI
+    UI -> UI : forgetGoogleUser()
+    activate UI
+    |||
+    deactivate UI
+    |||
+    deactivate UI
+    |||
+  else Xác minh thành công
+    activate C
+    activate S
+    |||
+    activate GoogleVerifier
+      GoogleVerifier -> GoogleVerifier : decoder()
+      activate GoogleVerifier
+      GoogleVerifier --> GoogleVerifier : JwtDecoder
+      deactivate GoogleVerifier
+      GoogleVerifier -> GoogleVerifier : isEmailVerified(jwt)
+      activate GoogleVerifier
+      GoogleVerifier --> GoogleVerifier : boolean
+      deactivate GoogleVerifier
+    GoogleVerifier --> S : identity: GoogleIdentity
+    deactivate GoogleVerifier
+    S -> N : normalizeEmail(identity.email())
+    activate N
+    N --> S : String
+    deactivate N
+    S -> R : findByEmail(email)
+    activate R
+    R --> S : Optional<User>
+    deactivate R
+    alt Email chưa có tài khoản hoặc tài khoản bị khóa
+      S --> C : throw BadCredentialsException
+      deactivate S
+      C --> Client : HTTP 401 · ErrorResponse
+      deactivate C
+      activate Client
+      Client --> UI : err: HttpErrorResponse
+      deactivate Client
+      activate UI
+      UI -> UI : showLoginError(err)
+      activate UI
+      |||
+      deactivate UI
+      UI -> UI : forgetGoogleUser()
+      activate UI
+      |||
+      deactivate UI
+      |||
+      deactivate UI
+      |||
+    else Tìm thấy tài khoản đang hoạt động
+      activate C
+      activate S
+      |||
+      S -> S : resolveClientIp(httpRequest)
+      activate S
+      S --> S : String
+      deactivate S
+      S -> Audit : record(AuditAction.LOGIN, auditEntity, ..., "Đăng nhập bằng Google", user.getId(), ...)
+      activate Audit
+        Audit -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+        activate AuditMapper
+          AuditMapper -> AuditMapper : sanitize(before)
+          activate AuditMapper
+          AuditMapper --> AuditMapper : sanitizedBefore: Object
+          deactivate AuditMapper
+          AuditMapper -> AuditMapper : sanitize(after)
+          activate AuditMapper
+          AuditMapper --> AuditMapper : sanitizedAfter: Object
+          deactivate AuditMapper
+        AuditMapper --> Audit : auditLog: AuditLog
+        deactivate AuditMapper
+        Audit -> Audit : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+        activate Audit
+        Audit --> Audit : String
+        deactivate Audit
+        Audit -> AuditDoc : setFacultyId(...)
+        activate AuditDoc
+        |||
+        deactivate AuditDoc
+        Audit -> AuditRepo : save(auditLog)
+        activate AuditRepo
+        AuditRepo --> Audit : saved: AuditLog
+        deactivate AuditRepo
+      deactivate Audit
+      S -> S : issueLoginResponse(user)
+      activate S
+        S -> S : toProfileResponse(user)
+        activate S
+        S --> S : UserProfileResponse
+        deactivate S
+      S --> S : LoginResponse
+      deactivate S
+      S --> C : LoginResponse
+      deactivate S
+      C --> Client : HTTP 200 · LoginResponse
+      deactivate C
+      activate Client
+      Client -> Client : startSession(res)
+      activate Client
+        Client -> Client : setToken(res.accessToken)
+        activate Client
+        |||
+        deactivate Client
+        Client -> Client : setAuthData(...)
+        activate Client
+        |||
+        deactivate Client
+      |||
+      deactivate Client
+      Client --> UI : res: ILoginResponse
+      deactivate Client
+      activate UI
+      UI -> UI : resolveTargetUrl()
+      activate UI
+      UI --> UI : string
+      deactivate UI
+      UI -> UI : forgetGoogleUser()
+      activate UI
+      |||
+      deactivate UI
+      |||
+      deactivate UI
+      |||
+    end
+  end
+end
+end
+
+@enduml

@@ -1,0 +1,26 @@
+@startuml
+title Quy trình đề xuất 4: Nhập điểm và tính CLO bài kiểm tra
+|Giảng viên|
+start
+:Chọn bài đánh giá đã khóa và yêu cầu tệp mẫu;
+|Hệ thống|
+:[TỰ ĐỘNG] Sinh tệp CSV hoặc Excel theo sinh viên và câu hỏi–CLO;
+|Giảng viên|
+:Nhập điểm; tải tệp tạo lô nhập;
+|Hệ thống|
+:[TỰ ĐỘNG] Kiểm tra và hiển thị lỗi theo dòng;
+while (Có dữ liệu không hợp lệ?) is (Có)
+  |Giảng viên|
+  :Hủy lô, chỉnh sửa tệp và tải lại;
+  |Hệ thống|
+  :[TỰ ĐỘNG] Kiểm tra lại dữ liệu;
+endwhile (Không)
+|Giảng viên|
+:Xác nhận lô nhập điểm;
+|Hệ thống|
+:[TỰ ĐỘNG] Lưu điểm và tệp gốc;
+:[TỰ ĐỘNG] Chuyển trạng thái bài đánh giá và ghi nhật ký kiểm toán;
+:[TỰ ĐỘNG] Tính mức đạt CLO từng sinh viên và tỷ lệ đạt của lớp;
+:Hiển thị kết quả;
+stop
+@enduml

@@ -1,0 +1,50 @@
+@startuml
+left to right direction
+actor "Người dùng có quyền xem khung CTĐT" as User
+actor "Quản trị viên" as ADMIN
+actor "Trưởng khoa" as DEAN
+actor "Phó khoa" as VICE_DEAN
+actor "Giảng viên" as LECTURER
+User <|-- ADMIN
+User <|-- DEAN
+User <|-- VICE_DEAN
+User <|-- LECTURER
+
+package "Quản lý chương trình đào tạo" {
+  usecase "Quản lý chương trình đào tạo" as Base
+  package "Danh mục chương trình" {
+    usecase "Tra cứu chương trình đào tạo" as CT01
+    usecase "Tạo chương trình đào tạo" as CT02
+    usecase "Cập nhật chương trình đào tạo" as CT03
+  }
+  package "Phiên bản và chuẩn đầu ra" {
+    usecase "Tra cứu phiên bản chương trình" as CT04
+    usecase "Nhập phiên bản chương trình" as CT05
+    usecase "Khóa phiên bản chương trình" as CT06
+    usecase "Tra cứu PLO và PI" as CT08
+  }
+  CT01 .up.> Base : <<extend>>
+  CT02 .up.> Base : <<extend>>
+  CT03 .up.> Base : <<extend>>
+  CT04 .up.> Base : <<extend>>
+  CT05 .up.> Base : <<extend>>
+  CT06 .up.> Base : <<extend>>
+  CT08 .up.> Base : <<extend>>
+}
+
+User -- CT01
+ADMIN -- CT02
+DEAN -- CT02
+VICE_DEAN -- CT02
+ADMIN -- CT03
+DEAN -- CT03
+VICE_DEAN -- CT03
+User -- CT04
+ADMIN -- CT05
+DEAN -- CT05
+VICE_DEAN -- CT05
+ADMIN -- CT06
+DEAN -- CT06
+VICE_DEAN -- CT06
+User -- CT08
+@enduml

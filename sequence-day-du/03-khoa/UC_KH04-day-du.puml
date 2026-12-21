@@ -1,0 +1,186 @@
+@startuml
+!pragma teoz true
+title UC_KH04 · Vô hiệu hóa hoặc kích hoạt khoa · Bản đầy đủ
+
+actor "Quản trị viên" as A
+boundary "ListFacultiesComponent" as UI
+participant "FacultyService" as Client
+control "FacultyController" as C
+control "FacultyServiceImpl" as S
+control "ObjectIdUtils" as Id
+participant "FacultyRepository" as F
+participant "ProgramRepository" as Programs
+participant "ProgramVersionRepository" as Ver
+control "createListManagerNoFilter" as Manager
+entity "faculty: Faculty" as K
+participant "UserRepository" as Users
+
+group Vô hiệu hóa hoặc kích hoạt khoa
+A -> UI : toggleFacultyStatus(faculty)
+activate UI
+  UI -> UI : isFacultyActive(faculty)
+  activate UI
+  UI --> UI : boolean
+  deactivate UI
+|||
+deactivate UI
+opt Quản trị viên đã xác nhận
+  UI -> UI : applyStatusToggle(faculty)
+  activate UI
+  UI -> UI : isFacultyActive(faculty)
+  activate UI
+  UI --> UI : boolean
+  deactivate UI
+  UI -> Client : updateFacultyStatus(faculty.id, { isActive: targetActive })
+  activate Client
+  Client --> UI : Observable<IFaculty>
+  deactivate Client
+  deactivate UI
+  Client ->> C : updateFacultyStatus(id, request)
+  activate C
+  note over Client, C : PUT /api/v1/faculties/{id}/status
+  C -> S : updateFacultyStatus(id, request)
+  activate S
+  S -> S : requireFaculty(id)
+  activate S
+    S -> Id : requireValid(id, "facultyId")
+    activate Id
+    |||
+    deactivate Id
+    S -> F : findById(id)
+    activate F
+    F --> S : Optional<Faculty>
+    deactivate F
+  S --> S : faculty: Faculty
+  deactivate S
+  alt !targetActive && faculty.isActive()
+    S -> S : ensureNoActiveProgramsInFaculty(id)
+    activate S
+    S -> Programs : findByFacultyId(facultyId)
+    activate Programs
+    Programs --> S : List<Program>
+    deactivate Programs
+    opt programIds không trống
+      S -> Ver : existsByProgramIdInAndStatus(programIds, ProgramVersionStatus.ACTIVE)
+      activate Ver
+      Ver --> S : boolean
+      deactivate Ver
+    end
+    alt Còn phiên bản chương trình đang hoạt động
+      S --> S : throw BusinessRuleViolationException
+      deactivate S
+      S --> C : throw BusinessRuleViolationException
+      deactivate S
+      C --> Client : HTTP 422 · ErrorResponse
+      deactivate C
+      activate Client
+      Client --> UI : err: HttpErrorResponse
+      deactivate Client
+      |||
+      activate UI
+      UI -> UI : extractError(err)
+      activate UI
+      UI --> UI : { status, code, message }
+      deactivate UI
+      UI -> Manager : triggerReload()
+      activate Manager
+      |||
+      deactivate Manager
+      |||
+      deactivate UI
+      |||
+    else Không còn phiên bản đang hoạt động
+      activate C
+      activate S
+      activate S
+      |||
+      deactivate S
+      S -> K : setActive(targetActive)
+      activate K
+      |||
+      deactivate K
+      S -> K : setUpdatedAt(now)
+      activate K
+      |||
+      deactivate K
+      S -> F : save(faculty)
+      activate F
+      F --> S : faculty: Faculty
+      deactivate F
+      S -> S : toResponse(faculty)
+      activate S
+        S -> Users : countByFacultyIdAndRolesIn(faculty.getId(), Role.facultyManagerRoles())
+        activate Users
+        Users --> S : pmCount: long
+        deactivate Users
+      S --> S : FacultyResponse
+      deactivate S
+      S --> C : FacultyResponse
+      deactivate S
+      C --> Client : HTTP 200 · FacultyResponse
+      deactivate C
+      activate Client
+      Client -> Client : normalizeFaculty(item)
+      activate Client
+      Client --> Client : IFaculty
+      deactivate Client
+      Client --> UI : IFaculty
+      deactivate Client
+      |||
+      activate UI
+      UI -> Manager : triggerReload()
+      activate Manager
+      |||
+      deactivate Manager
+      |||
+      deactivate UI
+      |||
+    end
+  else Kích hoạt lại hoặc không chuyển từ đang hoạt động
+    activate C
+    activate S
+    S -> K : setActive(targetActive)
+    activate K
+    |||
+    deactivate K
+    S -> K : setUpdatedAt(now)
+    activate K
+    |||
+    deactivate K
+    S -> F : save(faculty)
+    activate F
+    F --> S : faculty: Faculty
+    deactivate F
+    S -> S : toResponse(faculty)
+    activate S
+      S -> Users : countByFacultyIdAndRolesIn(faculty.getId(), Role.facultyManagerRoles())
+      activate Users
+      Users --> S : pmCount: long
+      deactivate Users
+    S --> S : FacultyResponse
+    deactivate S
+    S --> C : FacultyResponse
+    deactivate S
+    C --> Client : HTTP 200 · FacultyResponse
+    deactivate C
+    activate Client
+    Client -> Client : normalizeFaculty(item)
+    activate Client
+    Client --> Client : IFaculty
+    deactivate Client
+    Client --> UI : IFaculty
+    deactivate Client
+    |||
+    activate UI
+    UI -> Manager : triggerReload()
+    activate Manager
+    |||
+    deactivate Manager
+    |||
+    deactivate UI
+    |||
+  end
+end
+end
+
+@enduml

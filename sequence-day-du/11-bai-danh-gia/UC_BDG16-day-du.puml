@@ -1,0 +1,149 @@
+@startuml
+!pragma teoz true
+title UC_BDG16 · Xem kết quả đo của bài đánh giá [getSectionAssessmentAttainment()] · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "AssessmentAttainmentSectionComponent" as UI
+participant "AssessmentService" as Client
+control "AssessmentController" as C
+control "AssessmentServiceImpl" as B1
+control "AssessmentAttainmentQueryHelper" as At
+participant "AssessmentRepository" as R
+control "PageableValidationUtils" as Page
+participant "AssessmentCloResultRepository" as ACR
+participant "CloRepository" as Clo
+participant "StudentRepository" as Stu
+control "AssessmentMapperImpl" as M
+participant "PageResponse" as PageDto
+
+group Xem kết quả đo của bài đánh giá
+A -> UI : loadAttainment()
+activate UI
+UI -> Client : getSectionAssessmentAttainment(a.sectionId, a.id, { cloId, passed, search, page: this.page(), size: thisCount, })
+activate Client
+Client --> UI : Observable<IAssessmentAttainmentPageResponse>
+deactivate Client
+deactivate UI
+Client ->> C : getSectionAssessmentAttainment(sectionId, assessmentId, cloId, passed, search, page, size)
+activate C
+note over Client, C : GET /api/v1/sections/{sectionId}/assessments/{assessmentId}/attainment
+C -> B1 : getSectionAssessmentAttainment(sectionId, assessmentId, cloId, passed, search, page, size)
+activate B1
+B1 -> At : getSectionAssessmentAttainment(sectionId, assessmentId, cloId, passed, search, page, size)
+activate At
+  At -> R : findById(assessmentId)
+  activate R
+  R --> At : Optional<Assessment>
+  deactivate R
+  At -> At : buildPage(assessment, cloId, passed, search, page, size)
+  activate At
+    At -> Page : validate(page, size)
+    activate Page
+    |||
+    deactivate Page
+    At -> ACR : findBySectionIdAndAssessmentId(assessment.getSectionId(), assessment.getId())
+    activate ACR
+    ACR --> At : allResults: List<AssessmentCloResult>
+    deactivate ACR
+    opt cloIds không trống
+      At -> Clo : findAllById(cloIds)
+      activate Clo
+      Clo --> At : List<Clo>
+      deactivate Clo
+    end
+    opt studentIds không trống
+      At -> Stu : findAllById(studentIds)
+      activate Stu
+      Stu --> At : List<Student>
+      deactivate Stu
+    end
+    At -> M : toAttainmentSummaryResponse(summary, cloCodesById)
+    activate M
+
+    M --> At : summaryResponse: AssessmentAttainmentSummaryResponse
+    deactivate M
+    At -> PageDto : slice(filtered, page, size, ...)
+    activate PageDto
+      loop Mỗi kết quả trên trang
+        PageDto -> At : toResponse(r, ..., cloCodesById)
+        activate At
+
+        At --> PageDto : AssessmentCloResultResponse
+        deactivate At
+      end
+    PageDto --> At : pagedResults: PageResponse<AssessmentCloResultResponse>
+    deactivate PageDto
+  At --> At : AssessmentAttainmentPageResponse
+  deactivate At
+At --> B1 : AssessmentAttainmentPageResponse
+deactivate At
+B1 --> C : AssessmentAttainmentPageResponse
+deactivate B1
+C --> Client : HTTP 200 · AssessmentAttainmentPageResponse
+deactivate C
+activate Client
+Client --> UI : IAssessmentAttainmentPageResponse
+deactivate Client
+end
+
+group Xem kết quả đo của bài đánh giá
+Client ->> C : getAssessmentAttainment(id, cloId, passed, search, page, size)
+activate C
+note over Client, C : GET /api/v1/assessments/{id}/attainment
+C -> B1 : getAssessmentAttainment(id, cloId, passed, search, page, size)
+activate B1
+B1 -> At : getAssessmentAttainment(id, cloId, passed, search, page, size)
+activate At
+  At -> R : findById(assessmentId)
+  activate R
+  R --> At : Optional<Assessment>
+  deactivate R
+  At -> At : buildPage(assessment, cloId, passed, search, page, size)
+  activate At
+    At -> Page : validate(page, size)
+    activate Page
+    |||
+    deactivate Page
+    At -> ACR : findBySectionIdAndAssessmentId(assessment.getSectionId(), assessment.getId())
+    activate ACR
+    ACR --> At : allResults: List<AssessmentCloResult>
+    deactivate ACR
+    opt cloIds không trống
+      At -> Clo : findAllById(cloIds)
+      activate Clo
+      Clo --> At : List<Clo>
+      deactivate Clo
+    end
+    opt studentIds không trống
+      At -> Stu : findAllById(studentIds)
+      activate Stu
+      Stu --> At : List<Student>
+      deactivate Stu
+    end
+    At -> M : toAttainmentSummaryResponse(summary, cloCodesById)
+    activate M
+
+    M --> At : summaryResponse: AssessmentAttainmentSummaryResponse
+    deactivate M
+    At -> PageDto : slice(filtered, page, size, ...)
+    activate PageDto
+      loop Mỗi kết quả trên trang
+        PageDto -> At : toResponse(r, ..., cloCodesById)
+        activate At
+
+        At --> PageDto : AssessmentCloResultResponse
+        deactivate At
+      end
+    PageDto --> At : pagedResults: PageResponse<AssessmentCloResultResponse>
+    deactivate PageDto
+  At --> At : AssessmentAttainmentPageResponse
+  deactivate At
+At --> B1 : AssessmentAttainmentPageResponse
+deactivate At
+B1 --> C : AssessmentAttainmentPageResponse
+deactivate B1
+C --> Client : HTTP 200 · AssessmentAttainmentPageResponse
+deactivate C
+end
+
+@enduml

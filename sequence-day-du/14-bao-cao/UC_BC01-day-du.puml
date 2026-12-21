@@ -1,0 +1,419 @@
+@startuml
+!pragma teoz true
+title UC_BC01 · Sinh báo cáo chuẩn đầu ra · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "ReportsPageComponent" as UI
+participant "ReportService" as Client
+control "ReportController" as C
+control "GlobalExceptionHandler" as E
+control "ReportServiceImpl" as S
+participant "CalculationRunRepository" as Run
+control "ScopeAuthorizationServiceImpl" as Auth
+control "TeachingScopeChecker" as Teach
+control "CatalogScopeChecker" as Cat
+participant "ProgramVersionRepository" as PV
+participant "ProgramRepository" as P
+participant "CourseSectionRepository" as Sec
+participant "CourseRepository" as CR
+participant "AggregateResultRepository" as AR
+participant "CloRepository" as Clo
+participant "PiRepository" as Pi
+participant "PloRepository" as Plo
+participant "ReportRepository" as Rep
+
+group Sinh báo cáo chuẩn đầu ra
+A -> UI : generate()
+activate UI
+break Loại ngoài danh sách được phép, chưa chọn lượt hoặc SECTION_CLO chưa chọn lớp
+end
+UI -> Client : generateReport(request)
+activate Client
+Client --> UI : Observable<IReportResponse>
+deactivate Client
+deactivate UI
+Client ->> C : generateReport(cleanBody, principal)
+activate C
+note over Client, C : POST /api/v1/reports
+break DTO thiếu type hoặc runId
+  C -> E : handleMethodArgumentNotValid(ex, request)
+  activate E
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+end
+C -> S : generateReport(request, actorId)
+activate S
+  S -> Run : findById(request.getRunId())
+  activate Run
+  Run --> S : Optional<CalculationRun>
+  deactivate Run
+  break Không tìm thấy lượt đo
+    S --> C : throw ResourceNotFoundException
+    C -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> C : ResponseEntity<ErrorResponse>
+    deactivate E
+    C --> Client : HTTP 404 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+  end
+  break Lượt chưa SUCCESS
+    S --> C : throw BusinessRuleViolationException
+    C -> E : handleBusinessRuleViolation(ex, request)
+    activate E
+    E --> C : ResponseEntity<ErrorResponse>
+    deactivate E
+    C --> Client : HTTP 422 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+  end
+  S -> S : verifyScopeAccess(request, run)
+  activate S
+    opt Có UserPrincipal ngoài nhánh isGlobal
+      S -> Auth : canAccessCalculationRun(principal, run)
+      activate Auth
+        Auth -> Teach : canAccessCalculationRun(principal, run)
+        activate Teach
+          loop Từng role tới khi có quyền
+            Teach -> Teach : checkRoleForCalculationRun(role, principal, run)
+            activate Teach
+              alt ADMIN
+              else DEAN/VICE_DEAN có facultyId
+                opt Lượt có programVersionId
+                  Teach -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+                  activate Cat
+                    opt Các đối số hợp lệ
+                      Cat -> PV : findById(programVersionId)
+                      activate PV
+                      PV --> Cat : Optional<ProgramVersion>
+                      deactivate PV
+                    end
+                    opt Tìm thấy phiên bản
+                      Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+                      activate Cat
+                        loop Từng role tới khi có quyền
+                          Cat -> Cat : checkProgramRole(role, principal, programId)
+                          activate Cat
+                            opt DEAN/VICE_DEAN có facultyId
+                              Cat -> P : findById(programId)
+                              activate P
+                              P --> Cat : Optional<Program>
+                              deactivate P
+                            end
+                          Cat --> Cat : boolean
+                          deactivate Cat
+                        end
+                      Cat --> Cat : boolean
+                      deactivate Cat
+                    end
+                  Cat --> Teach : boolean
+                  deactivate Cat
+                end
+                opt Chưa có quyền qua phiên bản và có sectionIds
+                  loop Từng lớp tới khi có quyền
+                    Teach -> Teach : canAccessSection(principal, sId, READ)
+                    activate Teach
+                      Teach -> Sec : findById(sId)
+                      activate Sec
+                      Sec --> Teach : Optional<CourseSection>
+                      deactivate Sec
+                      opt Tìm thấy lớp
+                        Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                        activate Teach
+                          loop Từng role tới khi có quyền
+                            Teach -> Teach : checkRoleForSection(role, principal, section)
+                            activate Teach
+                              opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                                Teach -> CR : findById(section.getCourseId())
+                                activate CR
+                                CR --> Teach : Optional<Course>
+                                deactivate CR
+                              end
+                            Teach --> Teach : boolean
+                            deactivate Teach
+                          end
+                        Teach --> Teach : boolean
+                        deactivate Teach
+                      end
+                    Teach --> Teach : boolean
+                    deactivate Teach
+                  end
+                end
+                opt Chưa có quyền qua lớp và có courseIds
+                  Teach -> Cat : canAccessCourse(principal, cId, READ)
+                  activate Cat
+                    Cat -> CR : findById(courseId)
+                    activate CR
+                    CR --> Cat : Optional<Course>
+                    deactivate CR
+                  Cat --> Teach : boolean
+                  deactivate Cat
+                end
+              else LECTURER và lượt SECTION có sectionIds
+                loop Từng lớp tới khi có quyền
+                  Teach -> Teach : canAccessSection(principal, sId, READ)
+                  activate Teach
+                    Teach -> Sec : findById(sId)
+                    activate Sec
+                    Sec --> Teach : Optional<CourseSection>
+                    deactivate Sec
+                    opt Tìm thấy lớp
+                      Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                      activate Teach
+                        loop Từng role tới khi có quyền
+                          Teach -> Teach : checkRoleForSection(role, principal, section)
+                          activate Teach
+                            opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                              Teach -> CR : findById(section.getCourseId())
+                              activate CR
+                              CR --> Teach : Optional<Course>
+                              deactivate CR
+                            end
+                          Teach --> Teach : boolean
+                          deactivate Teach
+                        end
+                      Teach --> Teach : boolean
+                      deactivate Teach
+                    end
+                  Teach --> Teach : boolean
+                  deactivate Teach
+                end
+              end
+            Teach --> Teach : boolean
+            deactivate Teach
+          end
+        Teach --> Auth : boolean
+        deactivate Teach
+      Auth --> S : boolean
+      deactivate Auth
+      break Không được đọc lượt nguồn
+        S --> C : throw AccessDeniedException
+        C -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+      alt Giảng viên, không kiêm quản lý khoa
+        break Yêu cầu PI/PLO hoặc thiếu lớp
+          S --> C : throw AccessDeniedException
+          C -> E : handleAccessDeniedException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 403 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+        end
+        S -> Auth : canAccessSection(principal, sectionId, READ)
+        activate Auth
+          Auth -> Teach : canAccessSection(principal, sectionId, READ)
+          activate Teach
+            opt principal, role, sectionId và accessType hợp lệ
+              Teach -> Sec : findById(sectionId)
+              activate Sec
+              Sec --> Teach : Optional<CourseSection>
+              deactivate Sec
+            end
+            opt Tìm thấy lớp
+              Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+              activate Teach
+                loop Từng role tới khi có quyền
+                  Teach -> Teach : checkRoleForSection(role, principal, section)
+                  activate Teach
+                    opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                      Teach -> CR : findById(section.getCourseId())
+                      activate CR
+                      CR --> Teach : Optional<Course>
+                      deactivate CR
+                    end
+                  Teach --> Teach : boolean
+                  deactivate Teach
+                end
+              Teach --> Teach : boolean
+              deactivate Teach
+            end
+          Teach --> Auth : boolean
+          deactivate Teach
+        Auth --> S : boolean
+        deactivate Auth
+        break Không được đọc lớp
+          S --> C : throw AccessDeniedException
+          C -> E : handleAccessDeniedException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 403 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+        end
+      else Quản lý khoa và SECTION_CLO
+        opt Có sectionId
+          S -> Auth : canAccessSection(principal, sectionId, READ)
+          activate Auth
+            Auth -> Teach : canAccessSection(principal, sectionId, READ)
+            activate Teach
+              opt principal, role, sectionId và accessType hợp lệ
+                Teach -> Sec : findById(sectionId)
+                activate Sec
+                Sec --> Teach : Optional<CourseSection>
+                deactivate Sec
+              end
+              opt Tìm thấy lớp
+                Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                activate Teach
+                  loop Từng role tới khi có quyền
+                    Teach -> Teach : checkRoleForSection(role, principal, section)
+                    activate Teach
+                      opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                        Teach -> CR : findById(section.getCourseId())
+                        activate CR
+                        CR --> Teach : Optional<Course>
+                        deactivate CR
+                      end
+                    Teach --> Teach : boolean
+                    deactivate Teach
+                  end
+                Teach --> Teach : boolean
+                deactivate Teach
+              end
+            Teach --> Auth : boolean
+            deactivate Teach
+          Auth --> S : boolean
+          deactivate Auth
+        end
+        break Thiếu lớp hoặc không được đọc lớp
+          S --> C : throw AccessDeniedException
+          C -> E : handleAccessDeniedException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 403 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+        end
+      else Quản lý khoa và COURSE_PI hoặc PROGRAM_PLO
+        opt Lượt có programVersionId
+          S -> Auth : canAccessProgramVersion(principal, programVersionId, READ)
+          activate Auth
+            Auth -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+            activate Cat
+              opt Các đối số hợp lệ
+                Cat -> PV : findById(programVersionId)
+                activate PV
+                PV --> Cat : Optional<ProgramVersion>
+                deactivate PV
+              end
+              opt Tìm thấy phiên bản
+                Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+                activate Cat
+                  loop Từng role tới khi có quyền
+                    Cat -> Cat : checkProgramRole(role, principal, programId)
+                    activate Cat
+                      opt DEAN/VICE_DEAN có facultyId
+                        Cat -> P : findById(programId)
+                        activate P
+                        P --> Cat : Optional<Program>
+                        deactivate P
+                      end
+                    Cat --> Cat : boolean
+                    deactivate Cat
+                  end
+                Cat --> Cat : boolean
+                deactivate Cat
+              end
+            Cat --> Auth : boolean
+            deactivate Cat
+          Auth --> S : boolean
+          deactivate Auth
+        end
+        break Thiếu phiên bản hoặc không được đọc phiên bản
+          S --> C : throw AccessDeniedException
+          C -> E : handleAccessDeniedException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 403 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+        end
+      end
+    end
+  deactivate S
+  S -> S : buildParams(request)
+  activate S
+  S --> S : Map<String, Object> params
+  deactivate S
+  S -> S : buildSummary(request, run)
+  activate S
+    S -> S : loadAggregatesForReport(request, run)
+    activate S
+      alt SECTION_CLO
+        break Thiếu sectionId
+          S --> C : throw BusinessRuleViolationException
+          C -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 422 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+        end
+        S -> AR : findByRunIdAndSectionId(run.getId(), request.getSectionId())
+        activate AR
+        AR --> S : List<AggregateResult>
+        deactivate AR
+      else COURSE_PI
+        S -> AR : findByRunIdAndLevel(run.getId(), PI)
+        activate AR
+        AR --> S : List<AggregateResult>
+        deactivate AR
+      else PROGRAM_PLO
+        S -> AR : findByRunIdAndLevel(run.getId(), PLO)
+        activate AR
+        AR --> S : List<AggregateResult>
+        deactivate AR
+      end
+    S --> S : List<AggregateResult>
+    deactivate S
+    S -> S : loadSubjectCodes(aggregates)
+    activate S
+      S -> Clo : findAllById(ids)
+      activate Clo
+      Clo --> S : List<Clo>
+      deactivate Clo
+      S -> Pi : findAllById(ids)
+      activate Pi
+      Pi --> S : List<Pi>
+      deactivate Pi
+      S -> Plo : findAllById(ids)
+      activate Plo
+      Plo --> S : List<Plo>
+      deactivate Plo
+    S --> S : Map<String, String>
+    deactivate S
+  S --> S : Map<String, Object> summary
+  deactivate S
+  S -> S : buildLimitations(request, run, summary)
+  activate S
+  S --> S : String limitations
+  deactivate S
+  opt Không có tiêu đề sau chuẩn hóa
+    S -> S : defaultTitle(request.getType())
+    activate S
+    S --> S : String title
+    deactivate S
+  end
+  S -> Rep : save(report)
+  activate Rep
+  Rep --> S : Report saved
+  deactivate Rep
+  S -> S : toResponse(report)
+  activate S
+
+  S --> S : ReportResponse
+  deactivate S
+S --> C : ReportResponse
+deactivate S
+C --> Client : HTTP 201 · ReportResponse
+deactivate C
+Client --> UI : IReportResponse
+end
+
+@enduml

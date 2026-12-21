@@ -1,0 +1,623 @@
+@startuml
+!pragma teoz true
+title UC_DL04 · Truy vết CLO bài đánh giá · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "AssessmentScoresComponent" as Scores
+boundary "AssessmentAttainmentSectionComponent" as Attainment
+boundary "TraceModalComponent" as UI
+participant "ReportService" as Client
+control "TraceController" as T
+control "GlobalExceptionHandler" as E
+control "TraceServiceImpl" as B
+participant "AssessmentCloResultRepository" as ACR
+control "ScopeAuthorizationServiceImpl" as Auth
+control "TeachingScopeChecker" as Teach
+participant "CourseSectionRepository" as Sec
+participant "CourseRepository" as CR
+participant "StudentRepository" as Suc
+participant "CloRepository" as Clo
+participant "AssessmentRepository" as Assess
+participant "ScoreRepository" as Score
+entity "Assessment" as AssessDoc
+participant "ImportBatchRepository" as Batch
+boundary "CalculationsPageComponent" as Source
+participant "StudentResultRepository" as SR
+control "CatalogScopeChecker" as Cat
+participant "ProgramVersionRepository" as PV
+participant "ProgramRepository" as P
+participant "PiRepository" as Pi
+participant "PloRepository" as Plo
+
+group Truy vết CLO bài đánh giá
+alt Mở hộp truy vết từ màn hình nguồn
+  alt Bảng điểm bài đánh giá
+    A -> Scores : openTrace(att.resultId)
+    activate Scores
+    |||
+    deactivate Scores
+  else Mục mức đạt CLO
+    A -> Attainment : openTrace(row.id)
+    activate Attainment
+    |||
+    deactivate Attainment
+  end
+  UI -> UI : loadInitialAssessmentCloTrace(id)
+  activate UI
+  UI -> UI : drillDownAssessmentCloResult(id)
+  activate UI
+  |||
+  deactivate UI
+  deactivate UI
+else Đi tiếp từ một nguồn trong chuỗi truy vết
+  A -> UI : drillDownAssessmentCloResult(id)
+  activate UI
+  |||
+  deactivate UI
+end
+activate UI
+UI -> Client : traceAssessmentCloResult(id)
+activate Client
+Client --> UI : Observable<IAssessmentCloResultTraceResponse>
+deactivate Client
+deactivate UI
+Client ->> T : traceAssessmentCloResult(id)
+activate T
+note over Client, T : GET /api/v1/trace/assessment-clo-results/{id}
+break ID không khớp mẫu 24 ký tự hex
+  T -> E : handleConstraintViolation(ex, request)
+  activate E
+  E --> T : ResponseEntity<ErrorResponse>
+  deactivate E
+  T --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+end
+T -> B : traceAssessmentCloResult(id)
+activate B
+  B -> ACR : findById(assessmentCloResultId)
+  activate ACR
+  ACR --> B : Optional<AssessmentCloResult>
+  deactivate ACR
+  break Kết quả CLO bài đánh giá không tồn tại
+    B --> T : throw ResourceNotFoundException
+    T -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> T : ResponseEntity<ErrorResponse>
+    deactivate E
+    T --> Client : HTTP 404 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+    activate UI
+    UI -> UI : resolveError(err, forbiddenFallback, genericFallback)
+    activate UI
+    |||
+    deactivate UI
+    deactivate UI
+  end
+  B -> B : verifySectionReadAccess(acr.getSectionId())
+  activate B
+    opt Có UserPrincipal và sectionId
+      B -> Auth : canAccessSection(principal, sectionId, READ)
+      activate Auth
+        Auth -> Teach : canAccessSection(principal, sectionId, READ)
+        activate Teach
+          opt principal, role, sectionId và accessType hợp lệ
+            Teach -> Sec : findById(sectionId)
+            activate Sec
+            Sec --> Teach : Optional<CourseSection>
+            deactivate Sec
+          end
+          opt Tìm thấy lớp
+            Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+            activate Teach
+              loop Từng role tới khi có quyền
+                Teach -> Teach : checkRoleForSection(role, principal, section)
+                activate Teach
+                  opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                    Teach -> CR : findById(section.getCourseId())
+                    activate CR
+                    CR --> Teach : Optional<Course>
+                    deactivate CR
+                  end
+                Teach --> Teach : boolean
+                deactivate Teach
+              end
+            Teach --> Teach : boolean
+            deactivate Teach
+          end
+        Teach --> Auth : boolean
+        deactivate Teach
+      Auth --> B : boolean
+      deactivate Auth
+      break Không có quyền đọc lớp
+        B --> T : throw AccessDeniedException
+        T -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> T : ResponseEntity<ErrorResponse>
+        deactivate E
+        T --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+        activate UI
+        UI -> UI : resolveError(err, forbiddenFallback, genericFallback)
+        activate UI
+        |||
+        deactivate UI
+        deactivate UI
+      end
+    end
+  deactivate B
+  B -> Suc : findById(acr.getStudentId())
+  activate Suc
+  Suc --> B : Optional<Student>
+  deactivate Suc
+  B -> Clo : findById(acr.getCloId())
+  activate Clo
+  Clo --> B : Optional<Clo>
+  deactivate Clo
+  B -> Assess : findById(acr.getAssessmentId())
+  activate Assess
+  Assess --> B : Optional<Assessment>
+  deactivate Assess
+  loop Mỗi điểm tham gia kết quả
+    B -> B : resolveScoreLabel(input.getRefId())
+    activate B
+      B -> Score : findById(scoreId)
+      activate Score
+      Score --> B : Optional<Score>
+      deactivate Score
+      opt Tìm thấy điểm
+        B -> B : resolveItemCode(assessmentId, itemId)
+        activate B
+          opt Có assessmentId và itemId
+            B -> Assess : findById(assessmentId)
+            activate Assess
+            Assess --> B : Optional<Assessment>
+            deactivate Assess
+            opt Có bài đánh giá và danh sách câu
+              B -> AssessDoc : getItems()
+              activate AssessDoc
+              AssessDoc --> B : List<AssessmentItem>
+              deactivate AssessDoc
+            end
+          end
+        B --> B : String mã câu hoặc itemId
+        deactivate B
+      end
+    B --> B : String nhãn điểm hoặc Score#id
+    deactivate B
+  end
+B --> T : AssessmentCloResultTraceResponse
+deactivate B
+T --> Client : HTTP 200 · AssessmentCloResultTraceResponse
+deactivate T
+Client --> UI : IAssessmentCloResultTraceResponse
+activate UI
+|||
+deactivate UI
+end
+
+group Truy vết bản ghi điểm nguồn
+A -> UI : drillDownScore(scoreId)
+activate UI
+UI -> Client : traceScore(scoreId)
+activate Client
+Client --> UI : Observable<IScoreTraceResponse>
+deactivate Client
+deactivate UI
+Client ->> T : traceScore(scoreId)
+activate T
+note over Client, T : GET /api/v1/trace/scores/{id}
+break ID không khớp mẫu 24 ký tự hex
+  T -> E : handleConstraintViolation(ex, request)
+  activate E
+  E --> T : ResponseEntity<ErrorResponse>
+  deactivate E
+  T --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+end
+T -> B : traceScore(id)
+activate B
+  B -> Score : findById(scoreId)
+  activate Score
+  Score --> B : Optional<Score>
+  deactivate Score
+  break Bản ghi điểm không tồn tại
+    B --> T : throw ResourceNotFoundException
+    T -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> T : ResponseEntity<ErrorResponse>
+    deactivate E
+    T --> Client : HTTP 404 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+    activate UI
+    UI -> UI : resolveError(err, forbiddenFallback, genericFallback)
+    activate UI
+    |||
+    deactivate UI
+    deactivate UI
+  end
+  B -> B : verifySectionReadAccess(score.getSectionId())
+  activate B
+    opt Có UserPrincipal và sectionId
+      B -> Auth : canAccessSection(principal, sectionId, READ)
+      activate Auth
+        Auth -> Teach : canAccessSection(principal, sectionId, READ)
+        activate Teach
+          opt principal, role, sectionId và accessType hợp lệ
+            Teach -> Sec : findById(sectionId)
+            activate Sec
+            Sec --> Teach : Optional<CourseSection>
+            deactivate Sec
+          end
+          opt Tìm thấy lớp
+            Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+            activate Teach
+              loop Từng role tới khi có quyền
+                Teach -> Teach : checkRoleForSection(role, principal, section)
+                activate Teach
+                  opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                    Teach -> CR : findById(section.getCourseId())
+                    activate CR
+                    CR --> Teach : Optional<Course>
+                    deactivate CR
+                  end
+                Teach --> Teach : boolean
+                deactivate Teach
+              end
+            Teach --> Teach : boolean
+            deactivate Teach
+          end
+        Teach --> Auth : boolean
+        deactivate Teach
+      Auth --> B : boolean
+      deactivate Auth
+      break Không có quyền đọc lớp
+        B --> T : throw AccessDeniedException
+        T -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> T : ResponseEntity<ErrorResponse>
+        deactivate E
+        T --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+        activate UI
+        UI -> UI : resolveError(err, forbiddenFallback, genericFallback)
+        activate UI
+        |||
+        deactivate UI
+        deactivate UI
+      end
+    end
+  deactivate B
+  B -> Suc : findById(score.getStudentId())
+  activate Suc
+  Suc --> B : Optional<Student>
+  deactivate Suc
+  B -> Clo : findById(score.getCloId())
+  activate Clo
+  Clo --> B : Optional<Clo>
+  deactivate Clo
+  B -> B : resolveItemCode(assessmentId, itemId)
+  activate B
+    opt Có assessmentId và itemId
+      B -> Assess : findById(assessmentId)
+      activate Assess
+      Assess --> B : Optional<Assessment>
+      deactivate Assess
+      opt Có bài đánh giá và danh sách câu
+        B -> AssessDoc : getItems()
+        activate AssessDoc
+        AssessDoc --> B : List<AssessmentItem>
+        deactivate AssessDoc
+      end
+    end
+  B --> B : String mã câu hoặc itemId
+  deactivate B
+  opt Có importBatchId
+    B -> Batch : findById(score.getImportBatchId())
+    activate Batch
+    Batch --> B : Optional<ImportBatch>
+    deactivate Batch
+  end
+B --> T : ScoreTraceResponse
+deactivate B
+T --> Client : HTTP 200 · ScoreTraceResponse
+deactivate T
+Client --> UI : IScoreTraceResponse
+activate UI
+|||
+deactivate UI
+end
+
+group Truy vết kết quả sinh viên
+alt Mở hộp truy vết từ màn hình nguồn
+    A -> Source : openTrace(studentResultId, level)
+    activate Source
+    |||
+    deactivate Source
+  UI -> UI : loadInitialStudentTrace(id)
+  activate UI
+  UI -> UI : drillDownStudentResult(id)
+  activate UI
+  |||
+  deactivate UI
+  deactivate UI
+else Đi tiếp từ một nguồn trong chuỗi truy vết
+  A -> UI : drillDownStudentResult(id)
+  activate UI
+  |||
+  deactivate UI
+end
+activate UI
+UI -> Client : traceStudentResult(id)
+activate Client
+Client --> UI : Observable<IStudentResultTraceResponse>
+deactivate Client
+deactivate UI
+Client ->> T : traceStudentResult(id)
+activate T
+note over Client, T : GET /api/v1/trace/student-results/{id}
+break ID không khớp mẫu 24 ký tự hex
+  T -> E : handleConstraintViolation(ex, request)
+  activate E
+  E --> T : ResponseEntity<ErrorResponse>
+  deactivate E
+  T --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+end
+T -> B : traceStudentResult(id)
+activate B
+  B -> SR : findById(studentResultId)
+  activate SR
+  SR --> B : Optional<StudentResult>
+  deactivate SR
+  break Kết quả sinh viên không tồn tại
+    B --> T : throw ResourceNotFoundException
+    T -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> T : ResponseEntity<ErrorResponse>
+    deactivate E
+    T --> Client : HTTP 404 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+    activate UI
+    UI -> UI : resolveError(err, forbiddenFallback, genericFallback)
+    activate UI
+    |||
+    deactivate UI
+    deactivate UI
+  end
+  B -> B : verifyStudentResultAccess(result)
+  activate B
+    alt Kết quả có sectionId
+      B -> B : verifySectionReadAccess(result.getSectionId())
+      activate B
+        opt Có UserPrincipal và sectionId
+          B -> Auth : canAccessSection(principal, sectionId, READ)
+          activate Auth
+            Auth -> Teach : canAccessSection(principal, sectionId, READ)
+            activate Teach
+              opt principal, role, sectionId và accessType hợp lệ
+                Teach -> Sec : findById(sectionId)
+                activate Sec
+                Sec --> Teach : Optional<CourseSection>
+                deactivate Sec
+              end
+              opt Tìm thấy lớp
+                Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                activate Teach
+                  loop Từng role tới khi có quyền
+                    Teach -> Teach : checkRoleForSection(role, principal, section)
+                    activate Teach
+                      opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                        Teach -> CR : findById(section.getCourseId())
+                        activate CR
+                        CR --> Teach : Optional<Course>
+                        deactivate CR
+                      end
+                    Teach --> Teach : boolean
+                    deactivate Teach
+                  end
+                Teach --> Teach : boolean
+                deactivate Teach
+              end
+            Teach --> Auth : boolean
+            deactivate Teach
+          Auth --> B : boolean
+          deactivate Auth
+          break Không có quyền đọc lớp
+            B --> T : throw AccessDeniedException
+            T -> E : handleAccessDeniedException(ex, request)
+            activate E
+            E --> T : ResponseEntity<ErrorResponse>
+            deactivate E
+            T --> Client : HTTP 403 · ErrorResponse
+            Client --> UI : HttpErrorResponse
+            activate UI
+            UI -> UI : resolveError(err, forbiddenFallback, genericFallback)
+            activate UI
+            |||
+            deactivate UI
+            deactivate UI
+          end
+        end
+      deactivate B
+    else Không có sectionId, có UserPrincipal khác quản trị viên và có roles
+      break Chỉ có quyền giảng viên
+        B --> T : throw AccessDeniedException
+        T -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> T : ResponseEntity<ErrorResponse>
+        deactivate E
+        T --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+        activate UI
+        UI -> UI : resolveError(err, forbiddenFallback, genericFallback)
+        activate UI
+        |||
+        deactivate UI
+        deactivate UI
+      end
+      opt Có programVersionId
+        B -> Auth : canAccessProgramVersion(principal, programVersionId, READ)
+        activate Auth
+          Auth -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+          activate Cat
+            opt Các đối số hợp lệ
+              Cat -> PV : findById(programVersionId)
+              activate PV
+              PV --> Cat : Optional<ProgramVersion>
+              deactivate PV
+            end
+            opt Tìm thấy phiên bản
+              Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+              activate Cat
+                loop Từng role tới khi có quyền
+                  Cat -> Cat : checkProgramRole(role, principal, programId)
+                  activate Cat
+                    opt DEAN/VICE_DEAN có facultyId
+                      Cat -> P : findById(programId)
+                      activate P
+                      P --> Cat : Optional<Program>
+                      deactivate P
+                    end
+                  Cat --> Cat : boolean
+                  deactivate Cat
+                end
+              Cat --> Cat : boolean
+              deactivate Cat
+            end
+          Cat --> Auth : boolean
+          deactivate Cat
+        Auth --> B : boolean
+        deactivate Auth
+      end
+      break Thiếu programVersionId hoặc không được đọc phiên bản
+        B --> T : throw AccessDeniedException
+        T -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> T : ResponseEntity<ErrorResponse>
+        deactivate E
+        T --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+        activate UI
+        UI -> UI : resolveError(err, forbiddenFallback, genericFallback)
+        activate UI
+        |||
+        deactivate UI
+        deactivate UI
+      end
+    end
+  deactivate B
+  B -> Suc : findById(result.getStudentId())
+  activate Suc
+  Suc --> B : Optional<Student>
+  deactivate Suc
+  B -> B : resolveSubjectCode(result.getLevel(), result.getSubjectId())
+  activate B
+    opt subjectId != null
+      alt CLO
+        B -> Clo : findById(subjectId)
+        activate Clo
+        Clo --> B : Optional<Clo>
+        deactivate Clo
+      else PI
+        B -> Pi : findById(subjectId)
+        activate Pi
+        Pi --> B : Optional<Pi>
+        deactivate Pi
+      else PLO
+        B -> Plo : findById(subjectId)
+        activate Plo
+        Plo --> B : Optional<Plo>
+        deactivate Plo
+      end
+    end
+  B --> B : String mã chuẩn hoặc subjectId
+  deactivate B
+  loop Mỗi input của kết quả
+    B -> B : resolveInputLabel(input)
+    activate B
+      alt SCORE
+        B -> B : resolveScoreLabel(input.getRefId())
+        activate B
+          B -> Score : findById(scoreId)
+          activate Score
+          Score --> B : Optional<Score>
+          deactivate Score
+          opt Tìm thấy điểm
+            B -> B : resolveItemCode(assessmentId, itemId)
+            activate B
+              opt Có assessmentId và itemId
+                B -> Assess : findById(assessmentId)
+                activate Assess
+                Assess --> B : Optional<Assessment>
+                deactivate Assess
+                opt Có bài đánh giá và danh sách câu
+                  B -> AssessDoc : getItems()
+                  activate AssessDoc
+                  AssessDoc --> B : List<AssessmentItem>
+                  deactivate AssessDoc
+                end
+              end
+            B --> B : String mã câu hoặc itemId
+            deactivate B
+          end
+        B --> B : String nhãn điểm hoặc Score#id
+        deactivate B
+      else ASSESSMENT_CLO_RESULT
+        B -> ACR : findById(input.getRefId())
+        activate ACR
+        ACR --> B : Optional<AssessmentCloResult>
+        deactivate ACR
+        opt Tìm thấy kết quả CLO bài đánh giá
+          B -> Clo : findById(acr.getCloId())
+          activate Clo
+          Clo --> B : Optional<Clo>
+          deactivate Clo
+          B -> Assess : findById(acr.getAssessmentId())
+          activate Assess
+          Assess --> B : Optional<Assessment>
+          deactivate Assess
+        end
+      else Nguồn kết quả sinh viên
+        B -> SR : findById(input.getRefId())
+        activate SR
+        SR --> B : Optional<StudentResult>
+        deactivate SR
+        opt Tìm thấy kết quả nguồn
+          B -> B : resolveSubjectCode(sr.getLevel(), sr.getSubjectId())
+          activate B
+            opt subjectId != null
+              alt CLO
+                B -> Clo : findById(subjectId)
+                activate Clo
+                Clo --> B : Optional<Clo>
+                deactivate Clo
+              else PI
+                B -> Pi : findById(subjectId)
+                activate Pi
+                Pi --> B : Optional<Pi>
+                deactivate Pi
+              else PLO
+                B -> Plo : findById(subjectId)
+                activate Plo
+                Plo --> B : Optional<Plo>
+                deactivate Plo
+              end
+            end
+          B --> B : String mã chuẩn hoặc subjectId
+          deactivate B
+        end
+      end
+    B --> B : String nhãn nguồn
+    deactivate B
+  end
+B --> T : StudentResultTraceResponse
+deactivate B
+T --> Client : HTTP 200 · StudentResultTraceResponse
+deactivate T
+Client --> UI : IStudentResultTraceResponse
+activate UI
+|||
+deactivate UI
+end
+
+@enduml

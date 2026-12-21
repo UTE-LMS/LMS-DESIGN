@@ -1,0 +1,42 @@
+@startuml
+left to right direction
+actor "Người dùng đã đăng nhập" as User
+actor "Quản trị viên" as ADMIN
+actor "Trưởng khoa" as DEAN
+actor "Phó khoa" as VICE_DEAN
+actor "Giảng viên" as LECTURER
+User <|-- ADMIN
+User <|-- DEAN
+User <|-- VICE_DEAN
+User <|-- LECTURER
+
+package "Quản lý đề cương và liên kết CLO–PI" {
+  usecase "Quản lý đề cương và liên kết CLO–PI" as Base
+  usecase "Xem đề cương và CLO" as DC01
+  usecase "Nhập đề cương" as DC02
+  usecase "Khóa đề cương" as DC03
+  usecase "Xem liên kết CLO–PI" as DC05
+  usecase "Nhập liên kết CLO–PI" as DC06
+  DC01 .up.> Base : <<extend>>
+  DC02 .up.> Base : <<extend>>
+  DC03 .up.> Base : <<extend>>
+  DC05 .up.> Base : <<extend>>
+  DC06 .up.> Base : <<extend>>
+}
+
+ADMIN -- DC01
+DEAN -- DC01
+VICE_DEAN -- DC01
+LECTURER -- DC01
+ADMIN -- DC02
+DEAN -- DC02
+VICE_DEAN -- DC02
+LECTURER -- DC02
+ADMIN -- DC03
+DEAN -- DC03
+VICE_DEAN -- DC03
+User -- DC05
+ADMIN -- DC06
+DEAN -- DC06
+VICE_DEAN -- DC06
+@enduml

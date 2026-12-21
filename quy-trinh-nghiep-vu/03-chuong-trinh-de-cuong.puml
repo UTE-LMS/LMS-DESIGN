@@ -1,0 +1,53 @@
+@startuml
+title Quy trình đề xuất 2: Chương trình đào tạo và ánh xạ CLO–PI
+|Ban lãnh đạo Khoa|
+start
+:Tải tệp mẫu; chuẩn bị PLO, PI, ngưỡng đạt và trọng số;
+:Tải tệp chương trình đào tạo;
+|Hệ thống|
+:[TỰ ĐỘNG] Kiểm tra và xem trước dữ liệu;
+while (Dữ liệu chưa hợp lệ?) is (Có)
+  |Ban lãnh đạo Khoa|
+  :Chỉnh sửa tệp và tải lại;
+  |Hệ thống|
+  :[TỰ ĐỘNG] Kiểm tra lại dữ liệu;
+endwhile (Không)
+|Ban lãnh đạo Khoa|
+:Xác nhận nhập chương trình đào tạo;
+|Hệ thống|
+:[TỰ ĐỘNG] Lưu phiên bản mới và lưu trữ phiên bản cũ;
+|Ban lãnh đạo Khoa|
+:Nhập học phần và khung học phần;
+:Phân công giảng viên biên soạn đề cương;
+|Lãnh đạo Khoa hoặc giảng viên được phân công|
+:Chuẩn bị và tải đề cương gồm chương học, CLO và ngưỡng đạt;
+|Hệ thống|
+:[TỰ ĐỘNG] Kiểm tra và xem trước đề cương;
+while (Đề cương chưa hợp lệ?) is (Có)
+  |Lãnh đạo Khoa hoặc giảng viên được phân công|
+  :Chỉnh sửa tệp và tải lại;
+  |Hệ thống|
+  :[TỰ ĐỘNG] Kiểm tra lại đề cương;
+endwhile (Không)
+|Lãnh đạo Khoa hoặc giảng viên được phân công|
+:Xác nhận nhập đề cương;
+|Ban lãnh đạo Khoa|
+:Tải tệp mẫu ánh xạ CLO–PI;
+|Hệ thống|
+:[TỰ ĐỘNG] Điền danh sách mã CLO;
+|Ban lãnh đạo Khoa|
+:Khai báo PI và trọng số; tải tệp ánh xạ;
+|Hệ thống|
+:[TỰ ĐỘNG] Kiểm tra và xem trước ánh xạ;
+while (Ánh xạ chưa hợp lệ?) is (Có)
+  |Ban lãnh đạo Khoa|
+  :Chỉnh sửa tệp và tải lại;
+  |Hệ thống|
+  :[TỰ ĐỘNG] Kiểm tra lại ánh xạ;
+endwhile (Không)
+|Ban lãnh đạo Khoa|
+:Xác nhận nhập ánh xạ CLO–PI;
+|Hệ thống|
+:[TỰ ĐỘNG] Lưu ánh xạ theo phiên bản chương trình;
+stop
+@enduml

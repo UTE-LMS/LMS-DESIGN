@@ -1,0 +1,318 @@
+@startuml
+!pragma teoz true
+title UC_BDG14 · Xem bảng điểm bài đánh giá [getAssessmentScores()] · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "AssessmentScoresComponent" as UI
+participant "AssessmentService" as Client
+control "AssessmentController" as C
+control "AssessmentServiceImpl" as B1
+control "AssessmentScoreQueryHelper" as Sq
+participant "AssessmentRepository" as R
+control "PageableValidationUtils" as Page
+participant "ScoreRepository" as Sc
+participant "StudentRepository" as Stu
+participant "CloRepository" as Clo
+participant "CourseSectionRepository" as ScoreSectionRepo
+participant "AssessmentCloResultRepository" as ScoreResultRepo
+participant "PageResponse" as PageDto
+participant "AssessmentScorePageResponse" as ScorePageDto
+
+group Xem bảng điểm bài đánh giá
+A -> UI : onPageIndexChange(page1Indexed)
+activate UI
+UI -> UI : loadScores()
+activate UI
+UI -> Client : getScores(this.id(), this.searchText() || undefined, this.page(), thisCount)
+activate Client
+Client --> UI : Observable<IAssessmentScorePageResponse>
+deactivate Client
+deactivate UI
+|||
+deactivate UI
+Client ->> C : getAssessmentScores(id, search, page, size)
+activate C
+note over Client, C : GET /api/v1/assessments/{id}/scores
+C -> B1 : getAssessmentScores(id, search, page, size)
+activate B1
+B1 -> Sq : getAssessmentScores(id, search, page, size)
+activate Sq
+  Sq -> B1 : requireAssessment(assessmentRepository, id)
+  activate B1
+    B1 -> R : findById(id)
+    activate R
+    R --> B1 : Optional<Assessment>
+    deactivate R
+  B1 --> Sq : Assessment
+  deactivate B1
+  Sq -> Sq : paginateScoresByStudent(assessment, search, page, size)
+  activate Sq
+    Sq -> Page : validate(page, size)
+    activate Page
+    |||
+    deactivate Page
+    Sq -> Sq : loadScoresForAssessment(assessment)
+    activate Sq
+      Sq -> Sc : findBySectionIdAndAssessmentId(assessment.getSectionId(), assessment.getId())
+      activate Sc
+      Sc --> Sq : List<Score>
+      deactivate Sc
+      opt scores không trống
+        Sq -> Stu : findAllById(studentIds)
+        activate Stu
+        Stu --> Sq : List<Student>
+        deactivate Stu
+        Sq -> Clo : findAllById(cloIds)
+        activate Clo
+        Clo --> Sq : List<Clo>
+        deactivate Clo
+      end
+
+    Sq --> Sq : List<AssessmentScoreItemResponse>
+    deactivate Sq
+    Sq -> Sq : filterScores(..., search)
+    activate Sq
+    Sq --> Sq : filtered: List<AssessmentScoreItemResponse>
+    deactivate Sq
+    Sq -> Sq : resolveSectionCode(assessment)
+    activate Sq
+      opt assessment.getSectionId() != null && assessment.getSectionId() không trống
+        Sq -> ScoreSectionRepo : findById(assessment.getSectionId())
+        activate ScoreSectionRepo
+        ScoreSectionRepo --> Sq : Optional<CourseSection>
+        deactivate ScoreSectionRepo
+      end
+    Sq --> Sq : sectionCode: String
+    deactivate Sq
+    Sq -> Sq : loadCloMap(collectOrderedCloIds(assessment))
+    activate Sq
+      opt cloIds không trống
+        Sq -> Clo : findAllById(cloIds)
+        activate Clo
+        Clo --> Sq : List<Clo>
+        deactivate Clo
+      end
+    Sq --> Sq : cloMap: Map<String, Clo>
+    deactivate Sq
+    Sq -> Sq : buildItemColumns(assessment, cloMap)
+    activate Sq
+
+    Sq --> Sq : itemColumns: List<AssessmentScorePageResponse.ItemColumn>
+    deactivate Sq
+    alt filtered trống
+      Sq -> Sq : buildCloColumns(assessment, cloMap, [])
+      activate Sq
+
+      Sq --> Sq : cloColumns: List<AssessmentScorePageResponse.CloColumn>
+      deactivate Sq
+    else Có điểm khớp điều kiện
+      Sq -> Sq : groupScoresByStudent(filtered)
+      activate Sq
+      Sq --> Sq : byStudent: Map<String, List<AssessmentScoreItemResponse>>
+      deactivate Sq
+      Sq -> Sq : loadAttainmentResultsBatch(assessment, pageStudentIds)
+      activate Sq
+        opt studentIds không trống && assessment.getSectionId() != null
+          Sq -> ScoreResultRepo : findBySectionIdAndAssessmentIdAndStudentIdIn(assessment.getSectionId(), assessment.getId(), studentIds)
+          activate ScoreResultRepo
+          ScoreResultRepo --> Sq : List<AssessmentCloResult>
+          deactivate ScoreResultRepo
+        end
+      Sq --> Sq : attainmentResults: List<AssessmentCloResult>
+      deactivate Sq
+      Sq -> Sq : buildCloColumns(assessment, cloMap, attainmentResults)
+      activate Sq
+
+      Sq --> Sq : cloColumns: List<AssessmentScorePageResponse.CloColumn>
+      deactivate Sq
+      Sq -> Sq : resolveStudentPassed(pageStudentIds, attainmentResults)
+      activate Sq
+      Sq --> Sq : studentPassed: Map<String, Boolean>
+      deactivate Sq
+      Sq -> Sq : buildStudentCloAttainments(pageStudentIds, cloColumns, attainmentResults)
+      activate Sq
+        loop Mỗi kết quả CLO được ánh xạ
+          Sq -> Sq : toStudentCloAttainmentDto(r)
+          activate Sq
+          Sq --> Sq : StudentCloAttainmentDto
+          deactivate Sq
+        end
+      Sq --> Sq : Map<String, Map<String, StudentCloAttainmentDto>>
+      deactivate Sq
+    end
+    alt filtered trống
+      Sq -> PageDto : of([], page, size, 0L)
+      activate PageDto
+      PageDto --> Sq : PageResponse<AssessmentScoreItemResponse>
+      deactivate PageDto
+    else Có kết quả
+      Sq -> PageDto : of(content, page, size, totalStudents)
+      activate PageDto
+      PageDto --> Sq : PageResponse<AssessmentScoreItemResponse>
+      deactivate PageDto
+    end
+    Sq -> ScorePageDto : of(..., sectionCode, itemColumns, ...)
+    activate ScorePageDto
+    ScorePageDto --> Sq : AssessmentScorePageResponse
+    deactivate ScorePageDto
+  Sq --> Sq : AssessmentScorePageResponse
+  deactivate Sq
+Sq --> B1 : AssessmentScorePageResponse
+deactivate Sq
+B1 --> C : AssessmentScorePageResponse
+deactivate B1
+C --> Client : HTTP 200 · AssessmentScorePageResponse
+deactivate C
+activate Client
+Client --> UI : IAssessmentScorePageResponse
+deactivate Client
+activate UI
+UI -> UI : applyScoresPage(scoresPage)
+activate UI
+|||
+deactivate UI
+|||
+deactivate UI
+end
+
+group Xem bảng điểm bài đánh giá
+Client ->> C : getSectionAssessmentScores(sectionId, assessmentId, search, page, size)
+activate C
+note over Client, C : GET /api/v1/sections/{sectionId}/assessments/{assessmentId}/scores
+C -> B1 : getSectionAssessmentScores(sectionId, assessmentId, search, page, size)
+activate B1
+B1 -> Sq : getSectionAssessmentScores(sectionId, assessmentId, search, page, size)
+activate Sq
+  Sq -> Sq : requireSectionAssessment(sectionId, assessmentId)
+  activate Sq
+    Sq -> B1 : requireAssessment(assessmentRepository, assessmentId)
+    activate B1
+      B1 -> R : findById(assessmentId)
+      activate R
+      R --> B1 : Optional<Assessment>
+      deactivate R
+    B1 --> Sq : Assessment
+    deactivate B1
+  Sq --> Sq : assessment: Assessment
+  deactivate Sq
+  Sq -> Sq : paginateScoresByStudent(assessment, search, page, size)
+  activate Sq
+    Sq -> Page : validate(page, size)
+    activate Page
+    |||
+    deactivate Page
+    Sq -> Sq : loadScoresForAssessment(assessment)
+    activate Sq
+      Sq -> Sc : findBySectionIdAndAssessmentId(assessment.getSectionId(), assessment.getId())
+      activate Sc
+      Sc --> Sq : List<Score>
+      deactivate Sc
+      opt scores không trống
+        Sq -> Stu : findAllById(studentIds)
+        activate Stu
+        Stu --> Sq : List<Student>
+        deactivate Stu
+        Sq -> Clo : findAllById(cloIds)
+        activate Clo
+        Clo --> Sq : List<Clo>
+        deactivate Clo
+      end
+
+    Sq --> Sq : List<AssessmentScoreItemResponse>
+    deactivate Sq
+    Sq -> Sq : filterScores(..., search)
+    activate Sq
+    Sq --> Sq : filtered: List<AssessmentScoreItemResponse>
+    deactivate Sq
+    Sq -> Sq : resolveSectionCode(assessment)
+    activate Sq
+      opt assessment.getSectionId() != null && assessment.getSectionId() không trống
+        Sq -> ScoreSectionRepo : findById(assessment.getSectionId())
+        activate ScoreSectionRepo
+        ScoreSectionRepo --> Sq : Optional<CourseSection>
+        deactivate ScoreSectionRepo
+      end
+    Sq --> Sq : sectionCode: String
+    deactivate Sq
+    Sq -> Sq : loadCloMap(collectOrderedCloIds(assessment))
+    activate Sq
+      opt cloIds không trống
+        Sq -> Clo : findAllById(cloIds)
+        activate Clo
+        Clo --> Sq : List<Clo>
+        deactivate Clo
+      end
+    Sq --> Sq : cloMap: Map<String, Clo>
+    deactivate Sq
+    Sq -> Sq : buildItemColumns(assessment, cloMap)
+    activate Sq
+
+    Sq --> Sq : itemColumns: List<AssessmentScorePageResponse.ItemColumn>
+    deactivate Sq
+    alt filtered trống
+      Sq -> Sq : buildCloColumns(assessment, cloMap, [])
+      activate Sq
+
+      Sq --> Sq : cloColumns: List<AssessmentScorePageResponse.CloColumn>
+      deactivate Sq
+    else Có điểm khớp điều kiện
+      Sq -> Sq : groupScoresByStudent(filtered)
+      activate Sq
+      Sq --> Sq : byStudent: Map<String, List<AssessmentScoreItemResponse>>
+      deactivate Sq
+      Sq -> Sq : loadAttainmentResultsBatch(assessment, pageStudentIds)
+      activate Sq
+        opt studentIds không trống && assessment.getSectionId() != null
+          Sq -> ScoreResultRepo : findBySectionIdAndAssessmentIdAndStudentIdIn(assessment.getSectionId(), assessment.getId(), studentIds)
+          activate ScoreResultRepo
+          ScoreResultRepo --> Sq : List<AssessmentCloResult>
+          deactivate ScoreResultRepo
+        end
+      Sq --> Sq : attainmentResults: List<AssessmentCloResult>
+      deactivate Sq
+      Sq -> Sq : buildCloColumns(assessment, cloMap, attainmentResults)
+      activate Sq
+
+      Sq --> Sq : cloColumns: List<AssessmentScorePageResponse.CloColumn>
+      deactivate Sq
+      Sq -> Sq : resolveStudentPassed(pageStudentIds, attainmentResults)
+      activate Sq
+      Sq --> Sq : studentPassed: Map<String, Boolean>
+      deactivate Sq
+      Sq -> Sq : buildStudentCloAttainments(pageStudentIds, cloColumns, attainmentResults)
+      activate Sq
+        loop Mỗi kết quả CLO được ánh xạ
+          Sq -> Sq : toStudentCloAttainmentDto(r)
+          activate Sq
+          Sq --> Sq : StudentCloAttainmentDto
+          deactivate Sq
+        end
+      Sq --> Sq : Map<String, Map<String, StudentCloAttainmentDto>>
+      deactivate Sq
+    end
+    alt filtered trống
+      Sq -> PageDto : of([], page, size, 0L)
+      activate PageDto
+      PageDto --> Sq : PageResponse<AssessmentScoreItemResponse>
+      deactivate PageDto
+    else Có kết quả
+      Sq -> PageDto : of(content, page, size, totalStudents)
+      activate PageDto
+      PageDto --> Sq : PageResponse<AssessmentScoreItemResponse>
+      deactivate PageDto
+    end
+    Sq -> ScorePageDto : of(..., sectionCode, itemColumns, ...)
+    activate ScorePageDto
+    ScorePageDto --> Sq : AssessmentScorePageResponse
+    deactivate ScorePageDto
+  Sq --> Sq : AssessmentScorePageResponse
+  deactivate Sq
+Sq --> B1 : AssessmentScorePageResponse
+deactivate Sq
+B1 --> C : AssessmentScorePageResponse
+deactivate B1
+C --> Client : HTTP 200 · AssessmentScorePageResponse
+deactivate C
+end
+
+@enduml

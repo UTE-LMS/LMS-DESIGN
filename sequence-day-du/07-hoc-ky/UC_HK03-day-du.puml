@@ -1,0 +1,154 @@
+@startuml
+!pragma teoz true
+title UC_HK03 · Đóng hoặc mở lại học kỳ [updateTermStatus()] · Bản đầy đủ
+
+actor "Quản trị viên" as A
+boundary "ListCoursesComponent" as UI
+participant "TermService" as Client
+control "TermController" as C
+entity "TermStatusUpdateRequest" as ReqS
+control "TermServiceImpl" as S
+participant "ObjectIdUtils" as O
+participant "TermRepository" as R
+control "GlobalExceptionHandler" as E
+control "TermMapperImpl" as M
+entity "term:Term" as T
+control "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+
+group Đóng hoặc mở lại học kỳ
+A -> UI : changeTermStatus(term, nextStatus)
+activate UI
+  UI -> Client : updateTermStatus(term.id, { status: nextStatus })
+  activate Client
+  Client --> UI : Observable<ITerm>
+  deactivate Client
+deactivate UI
+Client ->> C : updateStatus(id, request, principal)
+activate C
+note over Client, C : PUT /api/v1/terms/{id}/status
+alt Vai trò ADMIN
+  C -> ReqS : getStatus()
+  activate ReqS
+  ReqS --> C : TermStatus
+  deactivate ReqS
+  C -> S : updateStatus(id, request, actor)
+  activate S
+    S -> S : requireTerm(id)
+    activate S
+      S -> O : requireValid(id, "termId")
+      activate O
+      |||
+      deactivate O
+      S -> R : findById(id)
+      activate R
+      R --> S : Optional<Term>
+      deactivate R
+      break Không tìm thấy học kỳ
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+    S --> S : Term
+    deactivate S
+    S -> ReqS : getStatus()
+    activate ReqS
+    ReqS --> S : TermStatus
+    deactivate ReqS
+    alt currentStatus == newStatus
+      S -> M : toResponse(term)
+      activate M
+      M --> S : TermResponse
+      deactivate M
+    else Trạng thái thay đổi
+      S -> T : setStatus(newStatus)
+      activate T
+      |||
+      deactivate T
+      S -> R : save(term)
+      activate R
+      R --> S : Term
+      deactivate R
+      S -> ReqS : getReason()
+      activate ReqS
+      ReqS --> S : String hoặc null
+      deactivate ReqS
+      S -> Au : record(auditService, AuditAction.STATUS_CHANGE, "terms", saved.getId(), ..., ..., request.getReason())
+      activate Au
+        opt auditService != null && id != null && id không trống
+          Au -> AuditWriter : record(action, entity, before, after, reason)
+          activate AuditWriter
+            AuditWriter -> AuditWriter : resolveCurrentUserId()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : userId: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : resolveClientIp()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : ip: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+            activate AuditWriter
+              AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+              activate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(before)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedBefore: Object
+                deactivate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(after)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedAfter: Object
+                deactivate AuditMapper
+              AuditMapper --> AuditWriter : auditLog: AuditLog
+              deactivate AuditMapper
+              AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+              activate AuditWriter
+              AuditWriter --> AuditWriter : String
+              deactivate AuditWriter
+              AuditWriter -> AuditDoc : setFacultyId(...)
+              activate AuditDoc
+              |||
+              deactivate AuditDoc
+              AuditWriter -> AuditRepo : save(auditLog)
+              activate AuditRepo
+              AuditRepo --> AuditWriter : saved: AuditLog
+              deactivate AuditRepo
+            |||
+            deactivate AuditWriter
+          |||
+          deactivate AuditWriter
+        end
+      deactivate Au
+      S -> M : toResponse(saved)
+      activate M
+      M --> S : TermResponse
+      deactivate M
+    end
+  S --> C : TermResponse
+  deactivate S
+  C --> Client : HTTP 200 · TermResponse
+  activate Client
+  Client --> UI : ITerm
+  deactivate Client
+  activate UI
+  UI -> UI : loadTerms()
+  activate UI
+  |||
+  deactivate UI
+  deactivate UI
+else Tài khoản đã xác thực nhưng thiếu vai trò ADMIN
+  C -> E : handleAccessDeniedException(ex, request)
+  activate E
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

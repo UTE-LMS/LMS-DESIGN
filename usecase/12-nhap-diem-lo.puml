@@ -1,0 +1,40 @@
+@startuml
+left to right direction
+actor "Quản trị viên" as ADMIN
+actor "Trưởng khoa" as DEAN
+actor "Phó khoa" as VICE_DEAN
+actor "Giảng viên" as LECTURER
+
+package "Nhập điểm theo lô" {
+  usecase "Nhập điểm theo lô" as Base
+  usecase "Tải tệp mẫu nhập điểm" as NDI01
+  usecase "Tạo lô nhập điểm" as NDI02
+  usecase "Tra cứu lô nhập điểm" as NDI03
+  usecase "Kiểm tra lô nhập điểm" as NDI04
+  usecase "Xác nhận lô nhập điểm" as NDI05
+  usecase "Hoàn tác lô nhập điểm" as NDI06
+  NDI01 .up.> Base : <<extend>>
+  NDI02 .up.> Base : <<extend>>
+  NDI03 .up.> Base : <<extend>>
+  NDI04 .up.> Base : <<extend>>
+  NDI05 .up.> Base : <<extend>>
+  NDI06 .up.> Base : <<extend>>
+}
+
+ADMIN -- NDI01
+DEAN -- NDI01
+VICE_DEAN -- NDI01
+LECTURER -- NDI01
+ADMIN -- NDI02
+LECTURER -- NDI02
+ADMIN -- NDI03
+DEAN -- NDI03
+VICE_DEAN -- NDI03
+LECTURER -- NDI03
+ADMIN -- NDI04
+LECTURER -- NDI04
+ADMIN -- NDI05
+LECTURER -- NDI05
+ADMIN -- NDI06
+LECTURER -- NDI06
+@enduml

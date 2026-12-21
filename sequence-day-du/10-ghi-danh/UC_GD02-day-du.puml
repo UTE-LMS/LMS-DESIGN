@@ -1,0 +1,303 @@
+@startuml
+!pragma teoz true
+title UC_GD02 · Rút khỏi lớp hoặc ghi danh lại [updateStatus()] · Bản đầy đủ
+
+actor "Người dùng có quyền trên lớp" as A
+boundary "DetailSectionComponent" as UI
+participant "EnrollmentService" as Client
+control "EnrollmentController" as C
+control "ScopeAuthorizationServiceImpl" as Auth
+control "TeachingScopeChecker" as T
+participant "EnrollmentRepository" as R
+participant "CourseSectionRepository" as XR
+control "CatalogScopeChecker" as K
+participant "CourseRepository" as CR
+participant "UserPrincipal" as Principal
+entity "EnrollmentStatusUpdateRequest" as Req
+control "EnrollmentServiceImpl" as S
+control "ObjectIdUtils" as O
+control "GlobalExceptionHandler" as E
+control "EnrollmentImportHelper" as H
+participant "StudentRepository" as SR
+control "EnrollmentMapperImpl" as M
+participant "TermRepository" as TR
+entity "Enrollment" as En
+entity "CourseSection" as Section
+control "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+
+control "CoverageNotificationReconciler" as Rec
+
+group Rút khỏi lớp hoặc ghi danh lại
+A -> UI : changeEnrollment(enrollment, status)
+activate UI
+  UI -> Client : updateStatus(enrollment.id, status)
+  activate Client
+  Client --> UI : Observable<IEnrollment>
+  deactivate Client
+deactivate UI
+Client ->> C : updateStatus(id, request, principal)
+activate C
+note over Client, C : PUT /api/v1/enrollments/{id}/status
+C -> Auth : canAccessEnrollment(principal, id, AccessType.WRITE)
+activate Auth
+  Auth -> T : canAccessEnrollment(principal, id, accessType)
+  activate T
+    T -> R : findById(enrollmentId)
+    activate R
+    R --> T : Optional<Enrollment>
+    deactivate R
+    opt Tìm thấy ghi danh
+      T -> T : canAccessSection(principal, enrollment.getSectionId(), accessType)
+      activate T
+        T -> XR : findById(sectionId)
+        activate XR
+        XR --> T : Optional<CourseSection>
+        deactivate XR
+        opt Tìm thấy lớp
+          T -> T : canAccessLoadedSection(principal, section, AccessType.WRITE)
+          activate T
+            opt Có vai trò để kiểm tra quyền ghi
+              loop Mỗi vai trò đến khi được cấp quyền
+                T -> T : checkRoleForSection(role, principal, section)
+                activate T
+                  opt Vai trò LECTURER
+                    T -> K : isAssignedLecturer(section, principal.getId())
+                    activate K
+                    K --> T : boolean
+                    deactivate K
+                  end
+                  opt Vai trò DEAN hoặc VICE_DEAN và có đủ định danh
+                    T -> CR : findById(section.getCourseId())
+                    activate CR
+                    CR --> T : Optional<Course>
+                    deactivate CR
+                  end
+                T --> T : boolean
+                deactivate T
+              end
+            end
+          T --> T : boolean
+          deactivate T
+        end
+      T --> T : boolean
+      deactivate T
+    end
+  T --> Auth : boolean
+  deactivate T
+Auth --> C : boolean
+deactivate Auth
+alt Có quyền WRITE trên ghi danh của lớp
+  opt principal != null
+    C -> Principal : getUsername()
+    activate Principal
+    Principal --> C : String
+    deactivate Principal
+  end
+  C -> Req : getStatus()
+  activate Req
+  Req --> C : EnrollmentStatus
+  deactivate Req
+  C -> S : updateStatus(id, request, actor)
+  activate S
+    group @Transactional
+      S -> O : requireValid(enrollmentId, "enrollmentId")
+      activate O
+      |||
+      deactivate O
+      S -> R : findById(enrollmentId)
+      activate R
+      R --> S : Optional<Enrollment>
+      deactivate R
+      break Ghi danh không tồn tại
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+      S -> H : requireSection(enrollment.getSectionId())
+      activate H
+        H -> O : requireValid(sectionId, "sectionId")
+        activate O
+        |||
+        deactivate O
+        H -> XR : findById(sectionId)
+        activate XR
+        XR --> H : Optional<CourseSection>
+        deactivate XR
+        break Lớp học phần không còn tồn tại
+          H --> S : ResourceNotFoundException
+          S --> C : ResourceNotFoundException
+          C -> E : handleResourceNotFound(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 404 · ErrorResponse
+        end
+      H --> S : CourseSection
+      deactivate H
+      S -> SR : findById(enrollment.getStudentId())
+      activate SR
+      SR --> S : Optional<Student>
+      deactivate SR
+      S -> Req : getStatus()
+      activate Req
+      Req --> S : EnrollmentStatus
+      deactivate Req
+      alt current == target
+        S -> M : toResponse(enrollment, student)
+        activate M
+        M --> S : EnrollmentResponse
+        deactivate M
+      else Trạng thái thực sự thay đổi
+        S -> S : requireEnrollmentEditable(section)
+        activate S
+          S -> H : requireEnrollmentEditable(section)
+          activate H
+            break section.getStatus() != SectionStatus.OPEN
+              H --> S : BusinessRuleViolationException
+              S --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            H -> TR : findById(section.getTermId())
+            activate TR
+            TR --> H : Optional<Term>
+            deactivate TR
+            break Học kỳ không tồn tại hoặc term.getStatus() != TermStatus.OPEN
+              H --> S : BusinessRuleViolationException
+              S --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+          deactivate H
+        deactivate S
+        break target == ENROLLED và hồ sơ sinh viên hiện có không ACTIVE
+          S --> C : BusinessRuleViolationException
+          C -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 422 · ErrorResponse
+        end
+        S -> En : setStatus(target)
+        activate En
+        |||
+        deactivate En
+        opt target == EnrollmentStatus.ENROLLED
+          S -> En : setEnrolledAt(now)
+          activate En
+          |||
+          deactivate En
+        end
+        S -> R : save(enrollment)
+        activate R
+        R --> S : Enrollment
+        deactivate R
+        S -> S : recountEnrolled(section)
+        activate S
+          S -> H : recountEnrolled(section)
+          activate H
+            H -> R : countBySectionIdAndStatus(section.getId(), EnrollmentStatus.ENROLLED)
+            activate R
+            R --> H : long
+            deactivate R
+            H -> Section : setEnrolledCount((int) enrolled)
+            activate Section
+            |||
+            deactivate Section
+            H -> XR : save(section)
+            activate XR
+            XR --> H : CourseSection
+            deactivate XR
+          deactivate H
+        deactivate S
+        S -> Rec : reconcileSection(section)
+        activate Rec
+        ref over Rec : Đối chiếu thông báo theo lớp
+        deactivate Rec
+        S -> Au : record(auditService, AuditAction.STATUS_CHANGE, "enrollments", saved.getId(), ..., ..., null)
+        activate Au
+          opt auditService != null && id != null && id không trống
+            Au -> AuditWriter : record(action, entity, before, after, reason)
+            activate AuditWriter
+              AuditWriter -> AuditWriter : resolveCurrentUserId()
+              activate AuditWriter
+              AuditWriter --> AuditWriter : userId: String
+              deactivate AuditWriter
+              AuditWriter -> AuditWriter : resolveClientIp()
+              activate AuditWriter
+              AuditWriter --> AuditWriter : ip: String
+              deactivate AuditWriter
+              AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+              activate AuditWriter
+                AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+                activate AuditMapper
+                  AuditMapper -> AuditMapper : sanitize(before)
+                  activate AuditMapper
+                  AuditMapper --> AuditMapper : sanitizedBefore: Object
+                  deactivate AuditMapper
+                  AuditMapper -> AuditMapper : sanitize(after)
+                  activate AuditMapper
+                  AuditMapper --> AuditMapper : sanitizedAfter: Object
+                  deactivate AuditMapper
+                AuditMapper --> AuditWriter : auditLog: AuditLog
+                deactivate AuditMapper
+                AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+                activate AuditWriter
+                AuditWriter --> AuditWriter : String
+                deactivate AuditWriter
+                AuditWriter -> AuditDoc : setFacultyId(...)
+                activate AuditDoc
+                |||
+                deactivate AuditDoc
+                AuditWriter -> AuditRepo : save(auditLog)
+                activate AuditRepo
+                AuditRepo --> AuditWriter : saved: AuditLog
+                deactivate AuditRepo
+              |||
+              deactivate AuditWriter
+            |||
+            deactivate AuditWriter
+          end
+        deactivate Au
+        S -> M : toResponse(saved, student)
+        activate M
+        M --> S : EnrollmentResponse
+        deactivate M
+      end
+    end
+  S --> C : EnrollmentResponse
+  deactivate S
+  C --> Client : HTTP 200 · EnrollmentResponse
+  activate Client
+  Client --> UI : IEnrollment
+  deactivate Client
+  activate UI
+  UI -> UI : loadRoster()
+  activate UI
+  |||
+  deactivate UI
+  UI -> UI : refreshSection()
+  activate UI
+  |||
+  deactivate UI
+  deactivate UI
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

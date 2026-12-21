@@ -1,0 +1,230 @@
+@startuml
+!pragma teoz true
+title UC_BDG12 · Khóa ma trận bài đánh giá · Bản đầy đủ
+
+actor "Giảng viên\nphụ trách lớp" as GV
+boundary "DetailAssessmentComponent" as UI
+participant "AssessmentService" as Client
+control "AssessmentController" as C
+control "Assessment\nServiceImpl" as S
+participant "Assessment\nRepository" as R
+control "Assessment\nItemValidator" as V
+participant "CloRepository" as AssessmentCloRepo
+entity "assessment:\nAssessment" as A
+control "Audit\nServiceImpl" as Audit
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+control "Assessment\nQueryAssembler" as Q
+participant "AssessmentMapperImpl" as ResponseMapper
+participant "AssessmentChapterCoverageEvaluator" as ResponseCoverage
+participant "SyllabusChapterRepository" as CoverageChRepo
+participant "AssessmentResponse" as AssessmentDto
+
+group Khóa ma trận bài đánh giá
+
+GV -> UI : lockAssessment()
+activate UI
+|||
+deactivate UI
+
+UI -> Client : lock(a.id)
+activate Client
+activate UI
+Client --> UI : Observable<IAssessment>
+deactivate Client
+Client ->> C : lock(id, principal)
+activate C
+deactivate UI
+note over Client, C : POST /api/v1/assessments/{id}/lock
+
+C -> S : lock(id, principal.getId())
+activate S
+S -> S : requireAssessment(id)
+activate S
+S -> R : findById(id)
+activate R
+R --> S : Optional<Assessment>
+deactivate R
+S --> S : assessment: Assessment
+deactivate S
+
+S -> V : validateCloWeights(assessment.getSyllabusId(),\nassessment.getSectionId(), assessment.getId(), ...)
+activate V
+V -> V : validateClosBelongToSyllabus(\nsyllabusId, declaredCloIds)
+activate V
+  opt cloIds không trống
+    V -> AssessmentCloRepo : findAllById(cloIds)
+    activate AssessmentCloRepo
+    AssessmentCloRepo --> V : List<Clo>
+    deactivate AssessmentCloRepo
+  end
+deactivate V
+V -> R : findBySectionId(sectionId)
+activate R
+R --> V : existing: List<Assessment>
+deactivate R
+
+alt Có CLO thỏa prior + cw.getWeight() > 1.0001
+  V -> V : rule(...)
+  activate V
+  V --> V : BusinessRuleViolationException
+  deactivate V
+  V --> S : throw BusinessRuleViolationException
+  deactivate V
+  S --> C : throw BusinessRuleViolationException
+  deactivate S
+  C --> Client : HTTP 422 · ErrorResponse\ncode = BUSINESS_RULE_VIOLATION
+  deactivate C
+  activate Client
+  Client --> UI : err: HttpErrorResponse
+  deactivate Client
+  activate UI
+  |||
+  deactivate UI
+  |||
+else Tổng trọng số của từng CLO nằm trong giới hạn
+  activate C
+  activate S
+  activate V
+  |||
+  deactivate V
+
+  S -> A : setStatus(AssessmentStatus.LOCKED)
+  activate A
+  |||
+  deactivate A
+  S -> R : save(assessment)
+  activate R
+  R --> S : saved: Assessment
+  deactivate R
+  S -> Audit : record(AuditAction.ASSESSMENT_LOCK, auditEntity,\nbeforeSnapshot, saved, ..., actorId, null)
+  activate Audit
+    Audit -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+    activate AuditMapper
+      AuditMapper -> AuditMapper : sanitize(before)
+      activate AuditMapper
+      AuditMapper --> AuditMapper : sanitizedBefore: Object
+      deactivate AuditMapper
+      AuditMapper -> AuditMapper : sanitize(after)
+      activate AuditMapper
+      AuditMapper --> AuditMapper : sanitizedAfter: Object
+      deactivate AuditMapper
+    AuditMapper --> Audit : auditLog: AuditLog
+    deactivate AuditMapper
+    Audit -> Audit : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+    activate Audit
+    Audit --> Audit : String
+    deactivate Audit
+    Audit -> AuditDoc : setFacultyId(...)
+    activate AuditDoc
+    |||
+    deactivate AuditDoc
+    Audit -> AuditRepo : save(auditLog)
+    activate AuditRepo
+    AuditRepo --> Audit : saved: AuditLog
+    deactivate AuditRepo
+  deactivate Audit
+  S -> Q : toEnrichedResponse(saved)
+  activate Q
+    Q -> Q : cloCodesById([saved])
+    activate Q
+      loop Mỗi bài đánh giá
+        Q -> Q : collectCloIds(assessment, cloIds)
+        activate Q
+        |||
+        deactivate Q
+      end
+      Q -> Q : cloCodesById(cloIds)
+      activate Q
+        opt cloIds != null && cloIds không trống
+          Q -> AssessmentCloRepo : findAllById(cloIds)
+          activate AssessmentCloRepo
+          AssessmentCloRepo --> Q : List<Clo>
+          deactivate AssessmentCloRepo
+        end
+      Q --> Q : Map<String, String>
+      deactivate Q
+    Q --> Q : Map<String, String>
+    deactivate Q
+    Q -> Q : toEnrichedResponse(saved, cloCodesById)
+    activate Q
+      Q -> ResponseMapper : toResponse(saved, cloCodesById)
+      activate ResponseMapper
+        ResponseMapper -> ResponseMapper : toCloWeightDtos(a.getCloWeights(), cloCodesById)
+        activate ResponseMapper
+
+        ResponseMapper --> ResponseMapper : List<AssessmentCloWeightDto>
+        deactivate ResponseMapper
+        ResponseMapper -> ResponseMapper : toCoverageResponse(a.getCoverageSummary(), cloCodesById)
+        activate ResponseMapper
+
+        ResponseMapper --> ResponseMapper : CoverageResponse
+        deactivate ResponseMapper
+        ResponseMapper -> ResponseMapper : toAttainmentSummaryResponse(a.getAttainmentSummary(), cloCodesById)
+        activate ResponseMapper
+
+        ResponseMapper --> ResponseMapper : AssessmentAttainmentSummaryResponse
+        deactivate ResponseMapper
+        opt a.getItems() != null
+          loop Mỗi câu hỏi dùng trong phản hồi
+            ResponseMapper -> ResponseMapper : toItemDto(item, true, cloCodesById)
+            activate ResponseMapper
+
+            ResponseMapper --> ResponseMapper : AssessmentItemDto
+            deactivate ResponseMapper
+          end
+        end
+      ResponseMapper --> Q : response: AssessmentResponse
+      deactivate ResponseMapper
+      Q -> ResponseCoverage : evaluateForItems(saved.getSyllabusId(), saved.getChapterIds(), saved.getItems())
+      activate ResponseCoverage
+        ResponseCoverage -> ResponseCoverage : evaluate(syllabusId, chapterIds, actualCloIds)
+        activate ResponseCoverage
+          opt chapterIds != null && chapterIds không trống
+            ResponseCoverage -> CoverageChRepo : findAllById(chapterIds)
+            activate CoverageChRepo
+            CoverageChRepo --> ResponseCoverage : List<SyllabusChapter>
+            deactivate CoverageChRepo
+            ResponseCoverage -> ResponseCoverage : loadCloMap(syllabusId, orderedChapters)
+            activate ResponseCoverage
+              opt cloIds không trống
+                ResponseCoverage -> AssessmentCloRepo : findAllById(cloIds)
+                activate AssessmentCloRepo
+                AssessmentCloRepo --> ResponseCoverage : List<Clo>
+                deactivate AssessmentCloRepo
+              end
+            ResponseCoverage --> ResponseCoverage : Map<String, Clo>
+            deactivate ResponseCoverage
+          end
+        ResponseCoverage --> ResponseCoverage : ChapterCoverageResponse
+        deactivate ResponseCoverage
+      ResponseCoverage --> Q : ChapterCoverageResponse
+      deactivate ResponseCoverage
+      Q -> AssessmentDto : setChapterCoverage(...)
+      activate AssessmentDto
+      |||
+      deactivate AssessmentDto
+    Q --> Q : AssessmentResponse
+    deactivate Q
+  Q --> S : response: AssessmentResponse
+  deactivate Q
+  S --> C : AssessmentResponse
+  deactivate S
+  C --> Client : HTTP 200 · AssessmentResponse\nstatus = LOCKED, locked = true
+  deactivate C
+  activate Client
+  Client --> UI : updated: IAssessment
+  deactivate Client
+  activate UI
+  UI -> UI : applyAssessment(updated, true)
+  activate UI
+  |||
+  deactivate UI
+  |||
+  deactivate UI
+  |||
+end
+end
+
+@enduml

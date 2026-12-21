@@ -1,0 +1,129 @@
+@startuml
+!pragma teoz true
+title UC_BDG07 · Xóa bài đánh giá [deleteAssessment()] · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "DetailAssessmentComponent" as UI
+participant "AssessmentService" as Client
+control "AssessmentController" as C
+control "AssessmentServiceImpl" as B1
+participant "AssessmentRepository" as R
+participant "ScoreRepository" as Sc
+participant "AssessmentCloResultRepository" as ACR
+control "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+
+group Xóa bài đánh giá
+A -> UI : deleteAssessment()
+activate UI
+UI -> Client : deleteAssessment(a.id)
+activate Client
+|||
+deactivate Client
+deactivate UI
+Client ->> C : deleteAssessment(id, principal)
+activate C
+note over Client, C : DELETE /api/v1/assessments/{id}
+C -> B1 : deleteAssessment(id, principal.getId())
+activate B1
+B1 -> B1 : requireAssessment(id)
+activate B1
+  B1 -> R : findById(id)
+  activate R
+  R --> B1 : Optional<Assessment>
+  deactivate R
+B1 --> B1 : assessment: Assessment
+deactivate B1
+alt assessment.getStatus() != AssessmentStatus.DRAFT
+  B1 --> C : throw BusinessRuleViolationException
+  deactivate B1
+  C --> Client : HTTP 422 · ErrorResponse
+  deactivate C
+  activate Client
+  Client --> UI : err: HttpErrorResponse
+  deactivate Client
+  |||
+else Trạng thái phù hợp
+  activate C
+  activate B1
+  B1 -> Sc : existsByAssessmentId(id)
+  activate Sc
+  Sc --> B1 : boolean
+  deactivate Sc
+  alt existsByAssessmentId(id) == true
+    B1 --> C : throw AppException
+    deactivate B1
+    C --> Client : HTTP 409 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> UI : err: HttpErrorResponse
+    deactivate Client
+    |||
+  else Chưa có điểm
+    activate C
+    activate B1
+    B1 -> ACR : deleteByAssessmentId(id)
+    activate ACR
+    |||
+    deactivate ACR
+    B1 -> R : delete(assessment)
+    activate R
+    |||
+    deactivate R
+    B1 -> Au : record(auditService, AuditAction.DELETE, "assessments", ...)
+    activate Au
+      opt auditService != null && id != null && id không trống
+        Au -> AuditWriter : record(action, entity, before, after, reason)
+        activate AuditWriter
+          AuditWriter -> AuditWriter : resolveCurrentUserId()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : userId: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : resolveClientIp()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : ip: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+          activate AuditWriter
+            AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+            activate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(before)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedBefore: Object
+              deactivate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(after)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedAfter: Object
+              deactivate AuditMapper
+            AuditMapper --> AuditWriter : auditLog: AuditLog
+            deactivate AuditMapper
+            AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+            activate AuditWriter
+            AuditWriter --> AuditWriter : String
+            deactivate AuditWriter
+            AuditWriter -> AuditDoc : setFacultyId(...)
+            activate AuditDoc
+            |||
+            deactivate AuditDoc
+            AuditWriter -> AuditRepo : save(auditLog)
+            activate AuditRepo
+            AuditRepo --> AuditWriter : saved: AuditLog
+            deactivate AuditRepo
+          |||
+          deactivate AuditWriter
+        |||
+        deactivate AuditWriter
+      end
+    deactivate Au
+    |||
+    deactivate B1
+    |||
+    deactivate C
+  end
+end
+end
+
+@enduml

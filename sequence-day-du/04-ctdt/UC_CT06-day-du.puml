@@ -1,0 +1,193 @@
+@startuml
+!pragma teoz true
+title UC_CT06 · Khóa phiên bản chương trình [lockProgramVersion()] · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "DetailCurriculumVersionComponent" as UI
+participant "ProgramVersionService" as Client
+control "ProgramVersionController" as C
+control "ScopeAuthorizationServiceImpl" as Scope
+control "CatalogScopeChecker" as Checker
+participant "ProgramVersionRepository" as VR
+participant "ProgramRepository" as PR
+control "ProgramVersionServiceImpl" as B1
+participant "ObjectIdUtils" as Obj
+control "GlobalExceptionHandler" as ExceptionHandler
+entity "pv: ProgramVersion" as PV
+participant "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+participant "PloRepository" as LR
+participant "PiRepository" as IR
+participant "ProgramVersionMapperImpl" as VM
+
+group Khóa phiên bản chương trình
+A -> UI : confirmLockVersion()
+activate UI
+UI -> Client : lockProgramVersion(ver.id)
+activate Client
+Client --> UI : Observable<IProgramVersion>
+deactivate Client
+deactivate UI
+Client ->> C : lockProgramVersion(id)
+activate C
+note over Client, C : PUT /api/v1/program-versions/{id}/lock
+opt Không phải ADMIN và Vai trò DEAN hoặc VICE_DEAN
+  C -> Scope : canAccessProgramVersion(principal, id, AccessType.WRITE)
+  activate Scope
+    Scope -> Checker : canAccessProgramVersion(principal, id, AccessType.WRITE)
+    activate Checker
+      Checker -> VR : findById(programVersionId)
+      activate VR
+      VR --> Checker : Optional<ProgramVersion>
+      deactivate VR
+      opt Tìm thấy phiên bản
+        Checker -> Checker : canAccessProgram(principal, version.getProgramId(), accessType)
+        activate Checker
+          loop Mỗi role cho đến khi checkProgramRole(...) trả true
+            Checker -> Checker : checkProgramRole(role, principal, programId)
+            activate Checker
+              opt role là DEAN hoặc VICE_DEAN và có facultyId
+                Checker -> PR : findById(programId)
+                activate PR
+                PR --> Checker : Optional<Program>
+                deactivate PR
+              end
+            Checker --> Checker : boolean
+            deactivate Checker
+          end
+        Checker --> Checker : boolean
+        deactivate Checker
+      end
+    Checker --> Scope : boolean
+    deactivate Checker
+  Scope --> C : boolean
+  deactivate Scope
+end
+alt Quản trị viên hoặc lãnh đạo khoa được phép ghi
+C -> B1 : updateProgramVersionStatus(id, request)
+activate B1
+B1 -> B1 : requireProgramVersion(id)
+activate B1
+  B1 -> Obj : requireValid(id, "id")
+  activate Obj
+  |||
+  deactivate Obj
+  B1 -> VR : findById(id)
+  activate VR
+  VR --> B1 : Optional<ProgramVersion>
+  deactivate VR
+  break Không tìm thấy phiên bản theo id
+    B1 --> C : ResourceNotFoundException
+    C -> ExceptionHandler : handleResourceNotFound(ex, request)
+    activate ExceptionHandler
+    ExceptionHandler --> Client : HTTP 404 · ErrorResponse
+    deactivate ExceptionHandler
+  end
+B1 --> B1 : ProgramVersion
+deactivate B1
+B1 -> B1 : validateStatusTransition(programVersion.getStatus(), request.getStatus())
+activate B1
+  break Chuyển trạng thái không hợp lệ
+    B1 -> B1 : invalidTransition(current, next)
+    activate B1
+    B1 --> B1 : BusinessRuleViolationException
+    deactivate B1
+    B1 --> C : BusinessRuleViolationException
+    C -> ExceptionHandler : handleBusinessRuleViolation(ex, request)
+    activate ExceptionHandler
+    ExceptionHandler --> Client : HTTP 422 · ErrorResponse
+    deactivate ExceptionHandler
+  end
+|||
+deactivate B1
+B1 -> PV : setStatus(request.getStatus())
+activate PV
+|||
+deactivate PV
+B1 -> VR : save(programVersion)
+activate VR
+VR --> B1 : ProgramVersion
+deactivate VR
+B1 -> Au : record(auditService, AuditAction.STATUS_CHANGE, "program_versions", programVersion.getId(), ...)
+activate Au
+  opt auditService != null && id != null && id không trống
+    Au -> AuditWriter : record(action, entity, before, after, reason)
+    activate AuditWriter
+      AuditWriter -> AuditWriter : resolveCurrentUserId()
+      activate AuditWriter
+      AuditWriter --> AuditWriter : userId: String
+      deactivate AuditWriter
+      AuditWriter -> AuditWriter : resolveClientIp()
+      activate AuditWriter
+      AuditWriter --> AuditWriter : ip: String
+      deactivate AuditWriter
+      AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+      activate AuditWriter
+        AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+        activate AuditMapper
+          AuditMapper -> AuditMapper : sanitize(before)
+          activate AuditMapper
+          AuditMapper --> AuditMapper : sanitizedBefore: Object
+          deactivate AuditMapper
+          AuditMapper -> AuditMapper : sanitize(after)
+          activate AuditMapper
+          AuditMapper --> AuditMapper : sanitizedAfter: Object
+          deactivate AuditMapper
+        AuditMapper --> AuditWriter : auditLog: AuditLog
+        deactivate AuditMapper
+        AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+        activate AuditWriter
+        AuditWriter --> AuditWriter : String
+        deactivate AuditWriter
+        AuditWriter -> AuditDoc : setFacultyId(...)
+        activate AuditDoc
+        |||
+        deactivate AuditDoc
+        AuditWriter -> AuditRepo : save(auditLog)
+        activate AuditRepo
+        AuditRepo --> AuditWriter : saved: AuditLog
+        deactivate AuditRepo
+      |||
+      deactivate AuditWriter
+    |||
+    deactivate AuditWriter
+  end
+deactivate Au
+B1 -> B1 : toResponse(programVersion)
+activate B1
+  opt pv.getProgramId() != null && pv.getProgramId() không trống
+    B1 -> PR : findById(pv.getProgramId())
+    activate PR
+    PR --> B1 : Optional<Program>
+    deactivate PR
+  end
+  B1 -> LR : countByProgramVersionId(pv.getId())
+  activate LR
+  LR --> B1 : ploCount: long
+  deactivate LR
+  B1 -> IR : countByProgramVersionId(pv.getId())
+  activate IR
+  IR --> B1 : piCount: long
+  deactivate IR
+  B1 -> VM : toResponse(pv, program, ploCount, piCount)
+  activate VM
+  VM --> B1 : ProgramVersionResponse
+  deactivate VM
+B1 --> B1 : ProgramVersionResponse
+deactivate B1
+B1 --> C : ProgramVersionResponse
+deactivate B1
+C --> Client : HTTP 200 · ProgramVersionResponse
+activate Client
+Client --> UI : IProgramVersion
+deactivate Client
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

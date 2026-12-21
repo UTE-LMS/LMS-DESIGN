@@ -1,0 +1,949 @@
+@startuml
+!pragma teoz true
+title UC_HP07 · Tải mẫu khung học phần [getImportTemplateCsv()] · Bản đầy đủ
+
+actor "Quản trị viên, Trưởng khoa hoặc Phó khoa" as A
+boundary "ProgramCoursesTableComponent" as UI
+participant "CourseService" as Client
+control "ProgramCourseController" as PC
+control "ProgramCourseServiceImpl" as PS
+control "ProgramCourseImportHelper" as PH
+control "CsvBestEffortImportSupport" as Best
+entity "AssessmentScoreTemplate" as Tpl
+control "ImportTemplateResponses" as Resp
+control "XlsxCsvConverter" as XL
+control "GlobalExceptionHandler" as E
+participant "ICurriculumImportController" as ImportUI
+control "ScopeAuthorizationServiceImpl" as Auth
+control "CatalogScopeChecker" as Check
+participant "ProgramVersionRepository" as VR
+participant "ProgramRepository" as PR
+participant "ObjectIdUtils" as O
+control "CsvTextParser" as CP
+control "ImportFiles" as Files
+participant "ProgramCourseRepository" as LR
+participant "CourseRepository" as CR
+entity "pc:ProgramCourse" as Link
+control "ProgramCourseMapperImpl" as PM
+control "CourseMapperImpl" as CM
+control "ImportErrorLimitUtils" as Limit
+control "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+boundary "DetailCurriculumVersionComponent" as Host
+
+group Tải mẫu khung học phần
+A -> UI : downloadImportTemplate(format)
+activate UI
+  UI -> Client : downloadProgramCoursesImportTemplate(this.versionId(), format)
+  activate Client
+  Client --> UI : Observable<Blob>
+  deactivate Client
+deactivate UI
+Client ->> PC : getImportTemplateCsv(format)
+activate PC
+note over Client, PC : GET /api/v1/program-versions/{programVersionId}/courses/import-template
+alt ADMIN, DEAN hoặc VICE_DEAN
+  PC -> PS : generateTemplateCsv()
+  activate PS
+    PS -> PH : generateTemplateCsv()
+    activate PH
+      PH -> Best : template("program-courses-template.csv", csv)
+      activate Best
+        Best -> Tpl : new AssessmentScoreTemplate(fileName, csvBytes)
+        activate Tpl
+        Tpl --> Best : AssessmentScoreTemplate
+        deactivate Tpl
+      Best --> PH : AssessmentScoreTemplate
+      deactivate Best
+    PH --> PS : AssessmentScoreTemplate
+    deactivate PH
+  PS --> PC : AssessmentScoreTemplate
+  deactivate PS
+  PC -> Resp : of(template, format)
+  activate Resp
+    opt normalized == "xlsx"
+      Resp -> XL : fromCsv(content)
+      activate XL
+      XL --> Resp : byte[]
+      deactivate XL
+      Resp -> Resp : withExtension(fileName, ImportFiles.XLSX_EXTENSION)
+      activate Resp
+      Resp --> Resp : String
+      deactivate Resp
+    end
+    break normalized khác "csv" và "xlsx"
+      Resp --> PC : AppException
+      PC -> E : handleAppException(ex, request)
+      activate E
+      E --> PC : ResponseEntity<ErrorResponse>
+      deactivate E
+      PC --> Client : HTTP 400 · ErrorResponse
+    end
+  Resp --> PC : ResponseEntity<byte[]>
+  deactivate Resp
+  PC --> Client : HTTP 200 · byte[]
+  activate Client
+  Client --> UI : Blob
+  deactivate Client
+else Không đủ quyền
+  PC --> Client : HTTP 403 · ErrorResponse
+end
+deactivate PC
+end
+
+group Nhập khung học phần từ trình nhập CTĐT
+A -> ImportUI : submitCoursesImport()
+activate ImportUI
+  ImportUI -> Client : importProgramCoursesCsv(pvId, file)
+  activate Client
+  Client --> ImportUI : Observable<IProgramCourseCsvImportResponse>
+  deactivate Client
+deactivate ImportUI
+Client ->> PC : importProgramCoursesCsv(programVersionId, file)
+activate PC
+note over Client, PC : POST /api/v1/program-versions/{programVersionId}/courses/import
+opt Không có vai trò ADMIN và có vai trò DEAN hoặc VICE_DEAN
+  PC -> Auth : canAccessProgramVersion(principal, programVersionId, AccessType.WRITE)
+  activate Auth
+    Auth -> Check : canAccessProgramVersion(principal, programVersionId, AccessType.WRITE)
+    activate Check
+      Check -> VR : findById(programVersionId)
+      activate VR
+      VR --> Check : Optional<ProgramVersion>
+      deactivate VR
+      opt Tìm thấy phiên bản
+        Check -> Check : canAccessProgram(principal, version.getProgramId(), accessType)
+        activate Check
+          loop Mỗi role cho tới khi được phép
+            Check -> Check : checkProgramRole(role, principal, programId)
+            activate Check
+              opt Vai trò là lãnh đạo khoa và tài khoản có facultyId
+                Check -> PR : findById(programId)
+                activate PR
+                PR --> Check : Optional<Program>
+                deactivate PR
+              end
+            Check --> Check : boolean
+            deactivate Check
+          end
+        Check --> Check : boolean
+        deactivate Check
+      end
+    Check --> Auth : boolean
+    deactivate Check
+  Auth --> PC : boolean
+  deactivate Auth
+end
+alt ADMIN hoặc lãnh đạo khoa được ghi trên phiên bản
+  PC -> PS : importProgramCoursesCsv(programVersionId, file)
+  activate PS
+    PS -> PH : importProgramCoursesCsv(programVersionId, file)
+    activate PH
+      PH -> O : requireValid(programVersionId, "programVersionId")
+      activate O
+      |||
+      deactivate O
+      PH -> VR : findById(programVersionId)
+      activate VR
+      VR --> PH : Optional<ProgramVersion>
+      deactivate VR
+      break Phiên bản không tồn tại
+        PH --> PS : ResourceNotFoundException
+        PS --> PC : ResourceNotFoundException
+        PC -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> PC : ResponseEntity<ErrorResponse>
+        deactivate E
+        PC --> Client : HTTP 404 · ErrorResponse
+      end
+      break pv.getStatus() == ProgramVersionStatus.ARCHIVED
+        PH --> PS : BusinessRuleViolationException
+        PS --> PC : BusinessRuleViolationException
+        PC -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> PC : ResponseEntity<ErrorResponse>
+        deactivate E
+        PC --> Client : HTTP 422 · ErrorResponse
+      end
+      PH -> CP : read(file)
+      activate CP
+        break Tệp trống
+          CP --> PH : BusinessRuleViolationException
+          PH --> PS : BusinessRuleViolationException
+          PS --> PC : BusinessRuleViolationException
+          PC -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> PC : ResponseEntity<ErrorResponse>
+          deactivate E
+          PC --> Client : HTTP 422 · ErrorResponse
+        end
+        CP -> Files : toCsvBytes(file)
+        activate Files
+          Files -> Files : toCsvBytes(file.getOriginalFilename(), file.getBytes())
+          activate Files
+            opt Tệp .xlsx có nội dung hợp lệ
+              Files -> XL : toCsv(content)
+              activate XL
+              XL --> Files : byte[]
+              deactivate XL
+            end
+          Files --> Files : byte[]
+          deactivate Files
+        Files --> CP : byte[]
+        deactivate Files
+        CP -> CP : readBytes(csv)
+        activate CP
+          break Thiếu tiêu đề hoặc dòng dữ liệu
+            CP --> PH : BusinessRuleViolationException
+            PH --> PS : BusinessRuleViolationException
+            PS --> PC : BusinessRuleViolationException
+            PC -> E : handleBusinessRuleViolation(ex, request)
+            activate E
+            E --> PC : ResponseEntity<ErrorResponse>
+            deactivate E
+            PC --> Client : HTTP 422 · ErrorResponse
+          end
+          loop Dòng tiêu đề và các dòng không rỗng
+            CP -> CP : parseLine(line)
+            activate CP
+            CP --> CP : List<String>
+            deactivate CP
+          end
+        CP --> CP : CsvTextParser.ParsedCsv
+        deactivate CP
+      CP --> PH : CsvTextParser.ParsedCsv
+      deactivate CP
+      PH -> CP : requireColumns(parsed.headerIndex(), "courseCode")
+      activate CP
+        break Thiếu cột mã học phần
+          CP --> PH : BusinessRuleViolationException
+          PH --> PS : BusinessRuleViolationException
+          PS --> PC : BusinessRuleViolationException
+          PC -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> PC : ResponseEntity<ErrorResponse>
+          deactivate E
+          PC --> Client : HTTP 422 · ErrorResponse
+        end
+      deactivate CP
+      PH -> LR : findByProgramVersionIdOrderBySemesterAscCourseIdAsc(programVersionId)
+      activate LR
+      LR --> PH : List<ProgramCourse>
+      deactivate LR
+      loop Mỗi dòng trong parsed.rows()
+        PH -> CP : cell(parsed.headerIndex(), row, "courseCode")
+        activate CP
+        CP --> PH : String
+        deactivate CP
+        break Mã học phần của dòng bị trống
+          PH --> PS : BusinessRuleViolationException
+          PS --> PC : BusinessRuleViolationException
+          PC -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> PC : ResponseEntity<ErrorResponse>
+          deactivate E
+          PC --> Client : HTTP 422 · ErrorResponse
+        end
+        PH -> PH : resolveCourseByCode(courseCode, courseCache)
+        activate PH
+          opt Mã chưa có trong cache
+            PH -> CR : findByCode(courseCode)
+            activate CR
+            CR --> PH : Optional<Course>
+            deactivate CR
+          end
+        PH --> PH : Course hoặc null
+        deactivate PH
+        opt Tìm thấy học phần
+          PH -> CP : cell(parsed.headerIndex(), row, "semester")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : parsePositiveInt(raw, "semester", rowNum)
+          activate PH
+            break Giá trị khác rỗng và không phải số nguyên dương
+              PH --> PS : BusinessRuleViolationException
+              PS --> PC : BusinessRuleViolationException
+              PC -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> PC : ResponseEntity<ErrorResponse>
+              deactivate E
+              PC --> Client : HTTP 422 · ErrorResponse
+            end
+          PH --> PH : Integer hoặc null
+          deactivate PH
+          PH -> CP : cell(parsed.headerIndex(), row, "credits")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : parsePositiveInt(raw, "credits", rowNum)
+          activate PH
+            break Giá trị khác rỗng và không phải số nguyên dương
+              PH --> PS : BusinessRuleViolationException
+              PS --> PC : BusinessRuleViolationException
+              PC -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> PC : ResponseEntity<ErrorResponse>
+              deactivate E
+              PC --> Client : HTTP 422 · ErrorResponse
+            end
+          PH --> PH : Integer hoặc null
+          deactivate PH
+          PH -> CP : cell(parsed.headerIndex(), row, "type")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : parseEnum(raw, CourseType.class, "type", rowNum)
+          activate PH
+            break Giá trị phân loại không hợp lệ
+              PH --> PS : BusinessRuleViolationException
+              PS --> PC : BusinessRuleViolationException
+              PC -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> PC : ResponseEntity<ErrorResponse>
+              deactivate E
+              PC --> Client : HTTP 422 · ErrorResponse
+            end
+          PH --> PH : CourseType hoặc null
+          deactivate PH
+          PH -> CP : cell(parsed.headerIndex(), row, "category")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : parseEnum(raw, CourseCategory.class, "category", rowNum)
+          activate PH
+            break Giá trị phân loại không hợp lệ
+              PH --> PS : BusinessRuleViolationException
+              PS --> PC : BusinessRuleViolationException
+              PC -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> PC : ResponseEntity<ErrorResponse>
+              deactivate E
+              PC --> Client : HTTP 422 · ErrorResponse
+            end
+          PH --> PH : CourseCategory hoặc null
+          deactivate PH
+          PH -> CP : cell(parsed.headerIndex(), row, "previousCourseCodes")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : resolveRelatedCourseIds(rawCodes, course.getId(), "học trước", rowNum, courseCache, warnings)
+          activate PH
+            loop Mỗi mã liên quan khác rỗng
+              PH -> PH : resolveCourseByCode(code, courseCache)
+              activate PH
+                opt Mã chưa có trong cache
+                  PH -> CR : findByCode(code)
+                  activate CR
+                  CR --> PH : Optional<Course>
+                  deactivate CR
+                end
+              PH --> PH : Course hoặc null
+              deactivate PH
+              break Học phần tự tham chiếu
+                PH --> PS : BusinessRuleViolationException
+                PS --> PC : BusinessRuleViolationException
+                PC -> E : handleBusinessRuleViolation(ex, request)
+                activate E
+                E --> PC : ResponseEntity<ErrorResponse>
+                deactivate E
+                PC --> Client : HTTP 422 · ErrorResponse
+              end
+            end
+          PH --> PH : List<String>
+          deactivate PH
+          PH -> CP : cell(parsed.headerIndex(), row, "prerequisiteCourseCodes")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : resolveRelatedCourseIds(rawCodes, course.getId(), "tiên quyết", rowNum, courseCache, warnings)
+          activate PH
+            loop Mỗi mã liên quan khác rỗng
+              PH -> PH : resolveCourseByCode(code, courseCache)
+              activate PH
+                opt Mã chưa có trong cache
+                  PH -> CR : findByCode(code)
+                  activate CR
+                  CR --> PH : Optional<Course>
+                  deactivate CR
+                end
+              PH --> PH : Course hoặc null
+              deactivate PH
+              break Học phần tự tham chiếu
+                PH --> PS : BusinessRuleViolationException
+                PS --> PC : BusinessRuleViolationException
+                PC -> E : handleBusinessRuleViolation(ex, request)
+                activate E
+                E --> PC : ResponseEntity<ErrorResponse>
+                deactivate E
+                PC --> Client : HTTP 422 · ErrorResponse
+              end
+            end
+          PH --> PH : List<String>
+          deactivate PH
+          PH -> PS : validateNoPrerequisiteAndPreviousConflict(prerequisiteIds, previousIds)
+          activate PS
+            break Một học phần có mặt trong cả hai danh sách quan hệ
+              PS --> PH : BusinessRuleViolationException
+              PH --> PS : BusinessRuleViolationException
+              PS --> PC : BusinessRuleViolationException
+              PC -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> PC : ResponseEntity<ErrorResponse>
+              deactivate E
+              PC --> Client : HTTP 422 · ErrorResponse
+            end
+          deactivate PS
+
+          PH -> Link : setSemester(semester)
+          activate Link
+          |||
+          deactivate Link
+          PH -> Link : setCredits(credits)
+          activate Link
+          |||
+          deactivate Link
+          PH -> Link : setType(type)
+          activate Link
+          |||
+          deactivate Link
+          PH -> Link : setCategory(category)
+          activate Link
+          |||
+          deactivate Link
+          PH -> Link : setPreviousCourseIds(previousIds)
+          activate Link
+          |||
+          deactivate Link
+          PH -> Link : setPrerequisiteCourseIds(prerequisiteIds)
+          activate Link
+          |||
+          deactivate Link
+        end
+      end
+      PH -> LR : saveAll(toSave)
+      activate LR
+      LR --> PH : List<ProgramCourse>
+      deactivate LR
+      loop Mỗi liên kết vừa lưu
+        PH -> PM : toResponse(saved[i], savedCourses[i], coursesById)
+        activate PM
+          opt course != null
+            PM -> CM : toResponse(course)
+            activate CM
+            CM --> PM : CourseResponse
+            deactivate CM
+          end
+          PM -> PM : resolveCourseCodes(prereqIds, lookup)
+          activate PM
+          PM --> PM : List<String>
+          deactivate PM
+          PM -> PM : resolveCourseCodes(previousIds, lookup)
+          activate PM
+          PM --> PM : List<String>
+          deactivate PM
+        PM --> PH : ProgramCourseResponse
+        deactivate PM
+      end
+      PH -> Limit : isTruncated(warnings)
+      activate Limit
+      Limit --> PH : boolean
+      deactivate Limit
+      PH -> Limit : truncate(warnings)
+      activate Limit
+      Limit --> PH : List<String>
+      deactivate Limit
+      PH -> Au : record(auditService, AuditAction.IMPORT, "program_courses", programVersionId, null, ..., "Import CSV khung học phần CTĐT")
+      activate Au
+        opt auditService != null && id != null && id không trống
+          Au -> AuditWriter : record(action, entity, before, after, reason)
+          activate AuditWriter
+            AuditWriter -> AuditWriter : resolveCurrentUserId()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : userId: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : resolveClientIp()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : ip: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+            activate AuditWriter
+              AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+              activate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(before)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedBefore: Object
+                deactivate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(after)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedAfter: Object
+                deactivate AuditMapper
+              AuditMapper --> AuditWriter : auditLog: AuditLog
+              deactivate AuditMapper
+              AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+              activate AuditWriter
+              AuditWriter --> AuditWriter : String
+              deactivate AuditWriter
+              AuditWriter -> AuditDoc : setFacultyId(...)
+              activate AuditDoc
+              |||
+              deactivate AuditDoc
+              AuditWriter -> AuditRepo : save(auditLog)
+              activate AuditRepo
+              AuditRepo --> AuditWriter : saved: AuditLog
+              deactivate AuditRepo
+            |||
+            deactivate AuditWriter
+          |||
+          deactivate AuditWriter
+        end
+      deactivate Au
+    PH --> PS : ProgramCourseCsvImportResponse
+    deactivate PH
+  PS --> PC : ProgramCourseCsvImportResponse
+  deactivate PS
+  PC --> Client : HTTP 200 · ProgramCourseCsvImportResponse
+  activate Client
+  Client --> ImportUI : IProgramCourseCsvImportResponse
+  deactivate Client
+else Không đủ quyền
+  PC --> Client : HTTP 403 · ErrorResponse
+end
+deactivate PC
+end
+
+group Nhập khung học phần
+A -> UI : submitImport()
+activate UI
+  UI -> Client : importProgramCoursesCsv(this.versionId(), file)
+  activate Client
+  Client --> UI : Observable<IProgramCourseCsvImportResponse>
+  deactivate Client
+deactivate UI
+Client ->> PC : importProgramCoursesCsv(programVersionId, file)
+activate PC
+note over Client, PC : POST /api/v1/program-versions/{programVersionId}/courses/import
+opt Không có vai trò ADMIN và có vai trò DEAN hoặc VICE_DEAN
+  PC -> Auth : canAccessProgramVersion(principal, programVersionId, AccessType.WRITE)
+  activate Auth
+    Auth -> Check : canAccessProgramVersion(principal, programVersionId, AccessType.WRITE)
+    activate Check
+      Check -> VR : findById(programVersionId)
+      activate VR
+      VR --> Check : Optional<ProgramVersion>
+      deactivate VR
+      opt Tìm thấy phiên bản
+        Check -> Check : canAccessProgram(principal, version.getProgramId(), accessType)
+        activate Check
+          loop Mỗi role cho tới khi được phép
+            Check -> Check : checkProgramRole(role, principal, programId)
+            activate Check
+              opt Vai trò là lãnh đạo khoa và tài khoản có facultyId
+                Check -> PR : findById(programId)
+                activate PR
+                PR --> Check : Optional<Program>
+                deactivate PR
+              end
+            Check --> Check : boolean
+            deactivate Check
+          end
+        Check --> Check : boolean
+        deactivate Check
+      end
+    Check --> Auth : boolean
+    deactivate Check
+  Auth --> PC : boolean
+  deactivate Auth
+end
+alt ADMIN hoặc lãnh đạo khoa được ghi trên phiên bản
+  PC -> PS : importProgramCoursesCsv(programVersionId, file)
+  activate PS
+    PS -> PH : importProgramCoursesCsv(programVersionId, file)
+    activate PH
+      PH -> O : requireValid(programVersionId, "programVersionId")
+      activate O
+      |||
+      deactivate O
+      PH -> VR : findById(programVersionId)
+      activate VR
+      VR --> PH : Optional<ProgramVersion>
+      deactivate VR
+      break Phiên bản không tồn tại
+        PH --> PS : ResourceNotFoundException
+        PS --> PC : ResourceNotFoundException
+        PC -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> PC : ResponseEntity<ErrorResponse>
+        deactivate E
+        PC --> Client : HTTP 404 · ErrorResponse
+      end
+      break pv.getStatus() == ProgramVersionStatus.ARCHIVED
+        PH --> PS : BusinessRuleViolationException
+        PS --> PC : BusinessRuleViolationException
+        PC -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> PC : ResponseEntity<ErrorResponse>
+        deactivate E
+        PC --> Client : HTTP 422 · ErrorResponse
+      end
+      PH -> CP : read(file)
+      activate CP
+        break Tệp trống
+          CP --> PH : BusinessRuleViolationException
+          PH --> PS : BusinessRuleViolationException
+          PS --> PC : BusinessRuleViolationException
+          PC -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> PC : ResponseEntity<ErrorResponse>
+          deactivate E
+          PC --> Client : HTTP 422 · ErrorResponse
+        end
+        CP -> Files : toCsvBytes(file)
+        activate Files
+          Files -> Files : toCsvBytes(file.getOriginalFilename(), file.getBytes())
+          activate Files
+            opt Tệp .xlsx có nội dung hợp lệ
+              Files -> XL : toCsv(content)
+              activate XL
+              XL --> Files : byte[]
+              deactivate XL
+            end
+          Files --> Files : byte[]
+          deactivate Files
+        Files --> CP : byte[]
+        deactivate Files
+        CP -> CP : readBytes(csv)
+        activate CP
+          break Thiếu tiêu đề hoặc dòng dữ liệu
+            CP --> PH : BusinessRuleViolationException
+            PH --> PS : BusinessRuleViolationException
+            PS --> PC : BusinessRuleViolationException
+            PC -> E : handleBusinessRuleViolation(ex, request)
+            activate E
+            E --> PC : ResponseEntity<ErrorResponse>
+            deactivate E
+            PC --> Client : HTTP 422 · ErrorResponse
+          end
+          loop Dòng tiêu đề và các dòng không rỗng
+            CP -> CP : parseLine(line)
+            activate CP
+            CP --> CP : List<String>
+            deactivate CP
+          end
+        CP --> CP : CsvTextParser.ParsedCsv
+        deactivate CP
+      CP --> PH : CsvTextParser.ParsedCsv
+      deactivate CP
+      PH -> CP : requireColumns(parsed.headerIndex(), "courseCode")
+      activate CP
+        break Thiếu cột mã học phần
+          CP --> PH : BusinessRuleViolationException
+          PH --> PS : BusinessRuleViolationException
+          PS --> PC : BusinessRuleViolationException
+          PC -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> PC : ResponseEntity<ErrorResponse>
+          deactivate E
+          PC --> Client : HTTP 422 · ErrorResponse
+        end
+      deactivate CP
+      PH -> LR : findByProgramVersionIdOrderBySemesterAscCourseIdAsc(programVersionId)
+      activate LR
+      LR --> PH : List<ProgramCourse>
+      deactivate LR
+      loop Mỗi dòng trong parsed.rows()
+        PH -> CP : cell(parsed.headerIndex(), row, "courseCode")
+        activate CP
+        CP --> PH : String
+        deactivate CP
+        break Mã học phần của dòng bị trống
+          PH --> PS : BusinessRuleViolationException
+          PS --> PC : BusinessRuleViolationException
+          PC -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> PC : ResponseEntity<ErrorResponse>
+          deactivate E
+          PC --> Client : HTTP 422 · ErrorResponse
+        end
+        PH -> PH : resolveCourseByCode(courseCode, courseCache)
+        activate PH
+          opt Mã chưa có trong cache
+            PH -> CR : findByCode(courseCode)
+            activate CR
+            CR --> PH : Optional<Course>
+            deactivate CR
+          end
+        PH --> PH : Course hoặc null
+        deactivate PH
+        opt Tìm thấy học phần
+          PH -> CP : cell(parsed.headerIndex(), row, "semester")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : parsePositiveInt(raw, "semester", rowNum)
+          activate PH
+            break Giá trị khác rỗng và không phải số nguyên dương
+              PH --> PS : BusinessRuleViolationException
+              PS --> PC : BusinessRuleViolationException
+              PC -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> PC : ResponseEntity<ErrorResponse>
+              deactivate E
+              PC --> Client : HTTP 422 · ErrorResponse
+            end
+          PH --> PH : Integer hoặc null
+          deactivate PH
+          PH -> CP : cell(parsed.headerIndex(), row, "credits")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : parsePositiveInt(raw, "credits", rowNum)
+          activate PH
+            break Giá trị khác rỗng và không phải số nguyên dương
+              PH --> PS : BusinessRuleViolationException
+              PS --> PC : BusinessRuleViolationException
+              PC -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> PC : ResponseEntity<ErrorResponse>
+              deactivate E
+              PC --> Client : HTTP 422 · ErrorResponse
+            end
+          PH --> PH : Integer hoặc null
+          deactivate PH
+          PH -> CP : cell(parsed.headerIndex(), row, "type")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : parseEnum(raw, CourseType.class, "type", rowNum)
+          activate PH
+            break Giá trị phân loại không hợp lệ
+              PH --> PS : BusinessRuleViolationException
+              PS --> PC : BusinessRuleViolationException
+              PC -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> PC : ResponseEntity<ErrorResponse>
+              deactivate E
+              PC --> Client : HTTP 422 · ErrorResponse
+            end
+          PH --> PH : CourseType hoặc null
+          deactivate PH
+          PH -> CP : cell(parsed.headerIndex(), row, "category")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : parseEnum(raw, CourseCategory.class, "category", rowNum)
+          activate PH
+            break Giá trị phân loại không hợp lệ
+              PH --> PS : BusinessRuleViolationException
+              PS --> PC : BusinessRuleViolationException
+              PC -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> PC : ResponseEntity<ErrorResponse>
+              deactivate E
+              PC --> Client : HTTP 422 · ErrorResponse
+            end
+          PH --> PH : CourseCategory hoặc null
+          deactivate PH
+          PH -> CP : cell(parsed.headerIndex(), row, "previousCourseCodes")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : resolveRelatedCourseIds(rawCodes, course.getId(), "học trước", rowNum, courseCache, warnings)
+          activate PH
+            loop Mỗi mã liên quan khác rỗng
+              PH -> PH : resolveCourseByCode(code, courseCache)
+              activate PH
+                opt Mã chưa có trong cache
+                  PH -> CR : findByCode(code)
+                  activate CR
+                  CR --> PH : Optional<Course>
+                  deactivate CR
+                end
+              PH --> PH : Course hoặc null
+              deactivate PH
+              break Học phần tự tham chiếu
+                PH --> PS : BusinessRuleViolationException
+                PS --> PC : BusinessRuleViolationException
+                PC -> E : handleBusinessRuleViolation(ex, request)
+                activate E
+                E --> PC : ResponseEntity<ErrorResponse>
+                deactivate E
+                PC --> Client : HTTP 422 · ErrorResponse
+              end
+            end
+          PH --> PH : List<String>
+          deactivate PH
+          PH -> CP : cell(parsed.headerIndex(), row, "prerequisiteCourseCodes")
+          activate CP
+          CP --> PH : String
+          deactivate CP
+          PH -> PH : resolveRelatedCourseIds(rawCodes, course.getId(), "tiên quyết", rowNum, courseCache, warnings)
+          activate PH
+            loop Mỗi mã liên quan khác rỗng
+              PH -> PH : resolveCourseByCode(code, courseCache)
+              activate PH
+                opt Mã chưa có trong cache
+                  PH -> CR : findByCode(code)
+                  activate CR
+                  CR --> PH : Optional<Course>
+                  deactivate CR
+                end
+              PH --> PH : Course hoặc null
+              deactivate PH
+              break Học phần tự tham chiếu
+                PH --> PS : BusinessRuleViolationException
+                PS --> PC : BusinessRuleViolationException
+                PC -> E : handleBusinessRuleViolation(ex, request)
+                activate E
+                E --> PC : ResponseEntity<ErrorResponse>
+                deactivate E
+                PC --> Client : HTTP 422 · ErrorResponse
+              end
+            end
+          PH --> PH : List<String>
+          deactivate PH
+          PH -> PS : validateNoPrerequisiteAndPreviousConflict(prerequisiteIds, previousIds)
+          activate PS
+            break Một học phần có mặt trong cả hai danh sách quan hệ
+              PS --> PH : BusinessRuleViolationException
+              PH --> PS : BusinessRuleViolationException
+              PS --> PC : BusinessRuleViolationException
+              PC -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> PC : ResponseEntity<ErrorResponse>
+              deactivate E
+              PC --> Client : HTTP 422 · ErrorResponse
+            end
+          deactivate PS
+
+          PH -> Link : setSemester(semester)
+          activate Link
+          |||
+          deactivate Link
+          PH -> Link : setCredits(credits)
+          activate Link
+          |||
+          deactivate Link
+          PH -> Link : setType(type)
+          activate Link
+          |||
+          deactivate Link
+          PH -> Link : setCategory(category)
+          activate Link
+          |||
+          deactivate Link
+          PH -> Link : setPreviousCourseIds(previousIds)
+          activate Link
+          |||
+          deactivate Link
+          PH -> Link : setPrerequisiteCourseIds(prerequisiteIds)
+          activate Link
+          |||
+          deactivate Link
+        end
+      end
+      PH -> LR : saveAll(toSave)
+      activate LR
+      LR --> PH : List<ProgramCourse>
+      deactivate LR
+      loop Mỗi liên kết vừa lưu
+        PH -> PM : toResponse(saved[i], savedCourses[i], coursesById)
+        activate PM
+          opt course != null
+            PM -> CM : toResponse(course)
+            activate CM
+            CM --> PM : CourseResponse
+            deactivate CM
+          end
+          PM -> PM : resolveCourseCodes(prereqIds, lookup)
+          activate PM
+          PM --> PM : List<String>
+          deactivate PM
+          PM -> PM : resolveCourseCodes(previousIds, lookup)
+          activate PM
+          PM --> PM : List<String>
+          deactivate PM
+        PM --> PH : ProgramCourseResponse
+        deactivate PM
+      end
+      PH -> Limit : isTruncated(warnings)
+      activate Limit
+      Limit --> PH : boolean
+      deactivate Limit
+      PH -> Limit : truncate(warnings)
+      activate Limit
+      Limit --> PH : List<String>
+      deactivate Limit
+      PH -> Au : record(auditService, AuditAction.IMPORT, "program_courses", programVersionId, null, ..., "Import CSV khung học phần CTĐT")
+      activate Au
+        opt auditService != null && id != null && id không trống
+          Au -> AuditWriter : record(action, entity, before, after, reason)
+          activate AuditWriter
+            AuditWriter -> AuditWriter : resolveCurrentUserId()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : userId: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : resolveClientIp()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : ip: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+            activate AuditWriter
+              AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+              activate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(before)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedBefore: Object
+                deactivate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(after)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedAfter: Object
+                deactivate AuditMapper
+              AuditMapper --> AuditWriter : auditLog: AuditLog
+              deactivate AuditMapper
+              AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+              activate AuditWriter
+              AuditWriter --> AuditWriter : String
+              deactivate AuditWriter
+              AuditWriter -> AuditDoc : setFacultyId(...)
+              activate AuditDoc
+              |||
+              deactivate AuditDoc
+              AuditWriter -> AuditRepo : save(auditLog)
+              activate AuditRepo
+              AuditRepo --> AuditWriter : saved: AuditLog
+              deactivate AuditRepo
+            |||
+            deactivate AuditWriter
+          |||
+          deactivate AuditWriter
+        end
+      deactivate Au
+    PH --> PS : ProgramCourseCsvImportResponse
+    deactivate PH
+  PS --> PC : ProgramCourseCsvImportResponse
+  deactivate PS
+  PC --> Client : HTTP 200 · ProgramCourseCsvImportResponse
+  activate Client
+  Client --> UI : IProgramCourseCsvImportResponse
+  deactivate Client
+  activate UI
+  UI -> UI : loadProgramCourses()
+  activate UI
+  |||
+  deactivate UI
+  UI -> Host : loadData()
+  activate Host
+  |||
+  deactivate Host
+  deactivate UI
+else Không đủ quyền
+  PC --> Client : HTTP 403 · ErrorResponse
+end
+deactivate PC
+end
+
+@enduml

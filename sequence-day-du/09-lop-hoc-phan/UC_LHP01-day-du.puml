@@ -1,0 +1,489 @@
+@startuml
+!pragma teoz true
+title UC_LHP01 · Xem danh sách lớp học phần [getSections()] · Bản đầy đủ
+
+actor "Người dùng có quyền xem lớp học phần" as A
+boundary "ListSectionsComponent" as UI
+participant "SectionService" as Client
+control "SectionController" as C
+control "SectionServiceImpl" as S
+control "SectionQueryAssembler" as Q
+participant "ObjectIdUtils" as O
+participant "PageableValidationUtils" as P
+control "GlobalExceptionHandler" as E
+participant "CourseSectionRepository" as R
+participant "TermRepository" as TR
+entity "PageResponse" as PG
+control "ScopeAuthorizationServiceImpl" as Auth
+control "TeachingScopeChecker" as T
+control "CatalogScopeChecker" as K
+participant "CourseRepository" as CR
+participant "UserRepository" as UR
+participant "SyllabusRepository" as YR
+control "SectionMapperImpl" as SM
+boundary "DetailSectionComponent" as UI2
+participant "CourseService" as Client2
+control "CourseController" as C2
+control "CourseServiceImpl" as S2
+control "CourseMapperImpl" as CM
+
+group Xem danh sách lớp học phần
+A -> UI : onTermSelectionChange(sel)
+activate UI
+  UI -> UI : loadSections()
+  activate UI
+    UI -> UI : resolveLecturerIdsFilter()
+    activate UI
+    UI --> UI : string[] hoặc undefined
+    deactivate UI
+    UI -> Client : getSections(effectiveTermId, courseId, search, page, size, undefined, effectiveAcademicYear, effectiveLecturerIds)
+    activate Client
+    Client --> UI : Observable<IPagedResults<ISection>>
+    deactivate Client
+  deactivate UI
+deactivate UI
+Client ->> C : getSections(principal, academicYear, termId, courseId, lecturerIds, search, page, size)
+activate C
+note over Client, C : GET /api/v1/sections
+opt isAuthenticated()
+  C -> S : getSections(principal, academicYear, termId, courseId, lecturerIds, search, page, size)
+  activate S
+    S -> Q : getSections(principal, academicYear, termId, courseId, lecturerIds, search, page, size)
+    activate Q
+      Q -> Q : normalizeFilter(termId, "termId")
+      activate Q
+        opt Có giá trị khác rỗng
+          Q -> O : requireValid(trimmed, "termId")
+          activate O
+          |||
+          deactivate O
+        end
+      Q --> Q : String hoặc null
+      deactivate Q
+      Q -> Q : normalizeFilter(courseId, "courseId")
+      activate Q
+        opt Có giá trị khác rỗng
+          Q -> O : requireValid(trimmed, "courseId")
+          activate O
+          |||
+          deactivate O
+        end
+      Q --> Q : String hoặc null
+      deactivate Q
+      Q -> Q : normalizeLecturerIds(lecturerIds)
+      activate Q
+        loop Mỗi ID giảng viên khác rỗng
+          Q -> O : requireValid(trimmed, "lecturerIds")
+          activate O
+          |||
+          deactivate O
+        end
+      Q --> Q : Set<String>
+      deactivate Q
+      Q -> P : validate(page, size)
+      activate P
+      |||
+      deactivate P
+      break Giảng viên thuần yêu cầu lọc theo ID giảng viên khác
+        Q --> S : AccessDeniedException
+        S --> C : AccessDeniedException
+        C -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 403 · ErrorResponse
+      end
+      alt Có học kỳ và học phần
+        Q -> R : findByTermIdAndCourseId(term, course)
+        activate R
+        R --> Q : List<CourseSection>
+        deactivate R
+      else Chỉ định học kỳ
+        Q -> R : findByTermId(term)
+        activate R
+        R --> Q : List<CourseSection>
+        deactivate R
+      else Có năm học và không chỉ định học kỳ
+        Q -> TR : findByAcademicYearOrderBySemesterAsc(cleanAcademicYear)
+        activate TR
+        TR --> Q : List<Term>
+        deactivate TR
+        alt Năm học không có kỳ
+          Q -> PG : slice([], page, size, this::toResponses)
+          activate PG
+            PG -> P : validate(page, size)
+            activate P
+            |||
+            deactivate P
+            PG -> Q : toResponses(pageItems)
+            activate Q
+            Q --> PG : List<SectionResponse>
+            deactivate Q
+            PG -> PG : of(content, page, size, 0L)
+            activate PG
+            PG --> PG : PageResponse<SectionResponse>
+            deactivate PG
+          PG --> Q : PageResponse<SectionResponse>
+          deactivate PG
+        else Năm học có kỳ
+          alt Có học phần
+            Q -> R : findByTermIdInAndCourseId(yearTermIds, course)
+            activate R
+            R --> Q : List<CourseSection>
+            deactivate R
+          else Không có học phần
+            Q -> R : findByTermIdIn(yearTermIds)
+            activate R
+            R --> Q : List<CourseSection>
+            deactivate R
+          end
+        end
+      else Chỉ có học phần
+        Q -> R : findByCourseId(course)
+        activate R
+        R --> Q : List<CourseSection>
+        deactivate R
+      else Có bộ lọc giảng viên
+        Q -> R : findByLecturerIdsIn(lecturerFilter)
+        activate R
+        R --> Q : List<CourseSection>
+        deactivate R
+      else Không có bộ lọc truy vấn
+        Q -> R : findAll()
+        activate R
+        R --> Q : List<CourseSection>
+        deactivate R
+      end
+      opt Không trả sớm do năm học chưa có kỳ
+        loop Mỗi lớp ứng viên trước khi lọc giảng viên, tìm mã lớp và sắp theo mã
+          Q -> Auth : canAccessLoadedSection(principal, s, AccessType.READ)
+          activate Auth
+            Auth -> T : canAccessLoadedSection(principal, s, AccessType.READ)
+            activate T
+              opt Đang kiểm tra READ
+                T -> K : isAssignedLecturer(section, principal.getId())
+                activate K
+                K --> T : boolean
+                deactivate K
+              end
+              opt Chưa được cấp quyền đọc theo danh sách phân công
+                loop Mỗi vai trò đến khi được cấp quyền
+                  T -> T : checkRoleForSection(role, principal, section)
+                  activate T
+                    opt Vai trò LECTURER
+                      T -> K : isAssignedLecturer(section, principal.getId())
+                      activate K
+                      K --> T : boolean
+                      deactivate K
+                    end
+                    opt Vai trò DEAN hoặc VICE_DEAN và có đủ định danh
+                      T -> CR : findById(section.getCourseId())
+                      activate CR
+                      CR --> T : Optional<Course>
+                      deactivate CR
+                    end
+                  T --> T : boolean
+                  deactivate T
+                end
+              end
+            T --> Auth : boolean
+            deactivate T
+          Auth --> Q : boolean
+          deactivate Auth
+          opt Không có quyền đọc trực tiếp
+            Q -> Auth : canManageCourseSections(principal, s.getCourseId())
+            activate Auth
+              Auth -> K : canManageCourse(principal, s.getCourseId())
+              activate K
+                K -> K : canManageFacultyResource(principal, courseId, facultyLookup)
+                activate K
+                  opt Không phải ADMIN, là lãnh đạo khoa và có mã khoa
+                    K -> CR : findById(id)
+                    activate CR
+                    CR --> K : Optional<Course>
+                    deactivate CR
+                  end
+                K --> K : boolean
+                deactivate K
+              K --> Auth : boolean
+              deactivate K
+            Auth --> Q : boolean
+            deactivate Auth
+          end
+        end
+        Q -> PG : slice(visible, page, size, this::toResponses)
+        activate PG
+          PG -> P : validate(page, size)
+          activate P
+          |||
+          deactivate P
+          PG -> Q : toResponses(pageItems)
+          activate Q
+            opt Trang có lớp học phần
+              Q -> Q : loadLecturersById(sections)
+              activate Q
+                opt Có định danh giảng viên
+                  Q -> UR : findAllById(allIds)
+                  activate UR
+                  UR --> Q : List<User>
+                  deactivate UR
+                end
+              Q --> Q : Map<String, User>
+              deactivate Q
+              opt Có ID học kỳ
+                Q -> TR : findAllById(termIds)
+                activate TR
+                TR --> Q : List<Term>
+                deactivate TR
+              end
+              opt Có ID học phần
+                Q -> CR : findAllById(courseIds)
+                activate CR
+                CR --> Q : List<Course>
+                deactivate CR
+              end
+              opt Có ID đề cương
+                Q -> YR : findAllById(syllabusIds)
+                activate YR
+                YR --> Q : List<Syllabus>
+                deactivate YR
+              end
+              Q -> SM : toResponseList(sections, lecturersById, termsById, coursesById, syllabiById)
+              activate SM
+                loop Mỗi lớp trong trang
+                  SM -> SM : toResponse(s, lecturerLookup, termLookup, courseLookup, syllabusLookup)
+                  activate SM
+
+                  SM --> SM : SectionResponse
+                  deactivate SM
+                end
+              SM --> Q : List<SectionResponse>
+              deactivate SM
+            end
+          Q --> PG : List<SectionResponse>
+          deactivate Q
+          PG -> PG : of(content, page, size, total)
+          activate PG
+          PG --> PG : PageResponse<SectionResponse>
+          deactivate PG
+        PG --> Q : PageResponse<SectionResponse>
+        deactivate PG
+      end
+    Q --> S : PageResponse<SectionResponse>
+    deactivate Q
+  S --> C : PageResponse<SectionResponse>
+  deactivate S
+  C --> Client : HTTP 200 · PageResponse<SectionResponse>
+  activate Client
+  Client --> UI : IPagedResults<ISection>
+  deactivate Client
+end
+deactivate C
+end
+
+group Đọc khoa của học phần khi tải chi tiết lớp
+opt Lãnh đạo khoa không kiêm ADMIN, chi tiết vừa tải có courseId và có CourseService
+UI2 -> UI2 : load()
+activate UI2
+  UI2 -> Client2 : getCourseById(section.courseId)
+  activate Client2
+  Client2 --> UI2 : Observable<ICourse>
+  deactivate Client2
+deactivate UI2
+Client2 ->> C2 : getCourseById(id)
+activate C2
+note over Client2, C2 : GET /api/v1/courses/{id}
+C2 -> S2 : getCourseById(id)
+activate S2
+  S2 -> O : requireValid(id, "id")
+  activate O
+  |||
+  deactivate O
+  S2 -> CR : findById(id)
+  activate CR
+  CR --> S2 : Optional<Course>
+  deactivate CR
+  break Không tìm thấy học phần
+    S2 --> C2 : ResourceNotFoundException
+    C2 -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> C2 : ResponseEntity<ErrorResponse>
+    deactivate E
+    C2 --> Client2 : HTTP 404 · ErrorResponse
+  end
+  S2 -> CM : toResponse(course)
+  activate CM
+  CM --> S2 : CourseResponse
+  deactivate CM
+S2 --> C2 : CourseResponse
+deactivate S2
+C2 --> Client2 : HTTP 200 · CourseResponse
+deactivate C2
+activate Client2
+Client2 --> UI2 : ICourse
+deactivate Client2
+end
+end
+
+group Xem chi tiết lớp
+UI2 -> UI2 : load()
+activate UI2
+  UI2 -> Client : getSection(id)
+  activate Client
+  Client --> UI2 : Observable<ISection>
+  deactivate Client
+deactivate UI2
+Client ->> C : getSection(id)
+activate C
+note over Client, C : GET /api/v1/sections/{id}
+C -> Auth : canAccessSection(principal, id, AccessType.READ)
+activate Auth
+  Auth -> T : canAccessSection(principal, id, AccessType.READ)
+  activate T
+    T -> R : findById(sectionId)
+    activate R
+    R --> T : Optional<CourseSection>
+    deactivate R
+    opt Tìm thấy lớp
+      T -> T : canAccessLoadedSection(principal, section, AccessType.READ)
+      activate T
+        opt Đang kiểm tra READ
+          T -> K : isAssignedLecturer(section, principal.getId())
+          activate K
+          K --> T : boolean
+          deactivate K
+        end
+        opt Chưa được cấp quyền đọc theo danh sách phân công
+          loop Mỗi vai trò đến khi được cấp quyền
+            T -> T : checkRoleForSection(role, principal, section)
+            activate T
+              opt Vai trò LECTURER
+                T -> K : isAssignedLecturer(section, principal.getId())
+                activate K
+                K --> T : boolean
+                deactivate K
+              end
+              opt Vai trò DEAN hoặc VICE_DEAN và có đủ định danh
+                T -> CR : findById(section.getCourseId())
+                activate CR
+                CR --> T : Optional<Course>
+                deactivate CR
+              end
+            T --> T : boolean
+            deactivate T
+          end
+        end
+      T --> T : boolean
+      deactivate T
+    end
+  T --> Auth : boolean
+  deactivate T
+Auth --> C : boolean
+deactivate Auth
+opt Chưa có quyền READ
+  C -> Auth : canManageSection(principal, id)
+  activate Auth
+    Auth -> T : canManageSection(principal, id)
+    activate T
+      T -> R : findById(sectionId)
+      activate R
+      R --> T : Optional<CourseSection>
+      deactivate R
+      opt Tìm thấy lớp
+        T -> K : canManageCourse(principal, section.getCourseId())
+        activate K
+          K -> K : canManageFacultyResource(principal, courseId, facultyLookup)
+          activate K
+            opt Không phải ADMIN, là lãnh đạo khoa và có mã khoa
+              K -> CR : findById(id)
+              activate CR
+              CR --> K : Optional<Course>
+              deactivate CR
+            end
+          K --> K : boolean
+          deactivate K
+        K --> T : boolean
+        deactivate K
+      end
+    T --> Auth : boolean
+    deactivate T
+  Auth --> C : boolean
+  deactivate Auth
+end
+alt Có quyền đọc hoặc quản lý lớp
+  C -> S : getSection(id)
+  activate S
+    S -> S : requireSection(id)
+    activate S
+      S -> O : requireValid(id, "sectionId")
+      activate O
+      |||
+      deactivate O
+      S -> R : findById(id)
+      activate R
+      R --> S : Optional<CourseSection>
+      deactivate R
+      break Không tìm thấy lớp học phần
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+    S --> S : CourseSection
+    deactivate S
+    S -> Q : toResponse(section)
+    activate Q
+      Q -> Q : loadLecturersById([section])
+      activate Q
+        opt Có định danh giảng viên
+          Q -> UR : findAllById(allIds)
+          activate UR
+          UR --> Q : List<User>
+          deactivate UR
+        end
+      Q --> Q : Map<String, User>
+      deactivate Q
+      Q -> Q : toResponse(section, lecturersById)
+      activate Q
+        opt Có ID học kỳ
+          Q -> TR : findById(section.getTermId())
+          activate TR
+          TR --> Q : Optional<Term>
+          deactivate TR
+        end
+        opt Có ID học phần
+          Q -> CR : findById(section.getCourseId())
+          activate CR
+          CR --> Q : Optional<Course>
+          deactivate CR
+        end
+        opt Có ID đề cương
+          Q -> YR : findById(section.getSyllabusId())
+          activate YR
+          YR --> Q : Optional<Syllabus>
+          deactivate YR
+        end
+        Q -> SM : toResponse(section, lecturersById, termsById, coursesById, syllabiById)
+        activate SM
+
+        SM --> Q : SectionResponse
+        deactivate SM
+      Q --> Q : SectionResponse
+      deactivate Q
+    Q --> S : SectionResponse
+    deactivate Q
+  S --> C : SectionResponse
+  deactivate S
+  C --> Client : HTTP 200 · SectionResponse
+  activate Client
+  Client --> UI2 : ISection
+  deactivate Client
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

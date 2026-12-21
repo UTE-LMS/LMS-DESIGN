@@ -1,0 +1,20 @@
+@startuml
+left to right direction
+actor "Quản trị viên" as ADMIN
+
+package "Quản lý người dùng" {
+  usecase "Quản lý người dùng" as Base
+  usecase "Tạo người dùng" as ND01
+  usecase "Cập nhật người dùng" as ND02
+  usecase "Đổi trạng thái người dùng" as ND03
+  usecase "Nhập danh sách người dùng" as ND04
+  usecase "Xem danh sách người dùng" as ND05
+  ND01 .up.> Base : <<extend>>
+  ND02 .up.> Base : <<extend>>
+  ND03 .up.> Base : <<extend>>
+  ND04 .up.> Base : <<extend>>
+  ND05 .up.> Base : <<extend>>
+}
+
+ADMIN -- Base
+@enduml

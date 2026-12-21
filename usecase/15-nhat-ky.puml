@@ -1,0 +1,21 @@
+@startuml
+left to right direction
+actor "Quản trị viên" as ADMIN
+actor "Trưởng khoa" as DEAN
+actor "Phó khoa" as VICE_DEAN
+
+package "Nhật ký kiểm toán" {
+  usecase "Nhật ký kiểm toán" as Base
+  usecase "Tra cứu nhật ký kiểm toán" as NK01
+  usecase "Xem thay đổi điểm" as NK02
+  NK01 .up.> Base : <<extend>>
+  NK02 .up.> Base : <<extend>>
+}
+
+ADMIN -- NK01
+DEAN -- NK01
+VICE_DEAN -- NK01
+ADMIN -- NK02
+DEAN -- NK02
+VICE_DEAN -- NK02
+@enduml

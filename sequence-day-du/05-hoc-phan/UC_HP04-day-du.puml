@@ -1,0 +1,169 @@
+@startuml
+!pragma teoz true
+title UC_HP04 · Xóa học phần [deleteCourse()] · Bản đầy đủ
+
+actor "Quản trị viên, Trưởng khoa hoặc Phó khoa" as A
+boundary "ListCoursesComponent" as UI
+participant "CourseService" as Client
+control "CourseController" as C
+control "ScopeAuthorizationServiceImpl" as Auth
+control "CatalogScopeChecker" as Check
+participant "CourseRepository" as CR
+control "CourseServiceImpl" as S
+participant "ObjectIdUtils" as O
+control "GlobalExceptionHandler" as E
+participant "ProgramCourseRepository" as LR
+participant "ProgramVersionRepository" as VR
+control "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+participant "manager (createListManagerNoFilter)" as M
+
+group Xóa học phần
+A -> UI : confirmDeleteCourse(course)
+activate UI
+  UI -> Client : deleteCourse(course.id)
+  activate Client
+  |||
+  deactivate Client
+deactivate UI
+Client ->> C : deleteCourse(id)
+activate C
+note over Client, C : DELETE /api/v1/courses/{id}
+opt Không có vai trò ADMIN và có vai trò DEAN hoặc VICE_DEAN
+  C -> Auth : canManageCourse(principal, id)
+  activate Auth
+    Auth -> Check : canManageCourse(principal, id)
+    activate Check
+      Check -> Check : canManageFacultyResource(principal, courseId, facultyLookup)
+      activate Check
+        opt Lãnh đạo khoa có facultyId
+          Check -> CR : findById(id)
+          activate CR
+          CR --> Check : Optional<Course>
+          deactivate CR
+        end
+      Check --> Check : boolean
+      deactivate Check
+    Check --> Auth : boolean
+    deactivate Check
+  Auth --> C : boolean
+  deactivate Auth
+end
+alt ADMIN hoặc lãnh đạo khoa quản lý học phần
+  C -> S : deleteCourse(id)
+  activate S
+    S -> O : requireValid(id, "id")
+    activate O
+    |||
+    deactivate O
+    S -> CR : existsById(id)
+    activate CR
+    CR --> S : boolean
+    deactivate CR
+    break Học phần không tồn tại
+      S --> C : ResourceNotFoundException
+      C -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client : HTTP 404 · ErrorResponse
+    end
+    S -> S : ensureCourseNotInActiveProgramVersions(id)
+    activate S
+      S -> LR : findByCourseId(courseId)
+      activate LR
+      LR --> S : List<ProgramCourse>
+      deactivate LR
+      opt Có liên kết khung học phần
+        S -> VR : existsByIdInAndStatus(pvIds, ProgramVersionStatus.ACTIVE)
+        activate VR
+        VR --> S : boolean
+        deactivate VR
+        break Có phiên bản đang áp dụng sử dụng học phần
+          S --> C : BusinessRuleViolationException
+          C -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 422 · ErrorResponse
+        end
+      end
+    deactivate S
+    S -> LR : existsByCourseId(id)
+    activate LR
+    LR --> S : boolean
+    deactivate LR
+    break Học phần vẫn được gán vào một phiên bản CTĐT
+      S --> C : BusinessRuleViolationException
+      C -> E : handleBusinessRuleViolation(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client : HTTP 422 · ErrorResponse
+    end
+    S -> CR : deleteById(id)
+    activate CR
+    |||
+    deactivate CR
+    S -> Au : record(auditService, AuditAction.DELETE, "courses", id, null, null, null)
+    activate Au
+      opt auditService != null && id != null && id không trống
+        Au -> AuditWriter : record(action, entity, before, after, reason)
+        activate AuditWriter
+          AuditWriter -> AuditWriter : resolveCurrentUserId()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : userId: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : resolveClientIp()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : ip: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+          activate AuditWriter
+            AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+            activate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(before)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedBefore: Object
+              deactivate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(after)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedAfter: Object
+              deactivate AuditMapper
+            AuditMapper --> AuditWriter : auditLog: AuditLog
+            deactivate AuditMapper
+            AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+            activate AuditWriter
+            AuditWriter --> AuditWriter : String
+            deactivate AuditWriter
+            AuditWriter -> AuditDoc : setFacultyId(...)
+            activate AuditDoc
+            |||
+            deactivate AuditDoc
+            AuditWriter -> AuditRepo : save(auditLog)
+            activate AuditRepo
+            AuditRepo --> AuditWriter : saved: AuditLog
+            deactivate AuditRepo
+          |||
+          deactivate AuditWriter
+        |||
+        deactivate AuditWriter
+      end
+    deactivate Au
+  deactivate S
+  C --> Client : HTTP 204
+  Client --> UI
+  UI -> M : triggerReload()
+  activate M
+  |||
+  deactivate M
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

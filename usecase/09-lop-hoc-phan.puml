@@ -1,0 +1,45 @@
+@startuml
+left to right direction
+actor "Quản trị viên" as ADMIN
+actor "Trưởng khoa" as DEAN
+actor "Phó khoa" as VICE_DEAN
+actor "Giảng viên" as LECTURER
+
+package "Quản lý lớp học phần" {
+  usecase "Quản lý lớp học phần" as Base
+  usecase "Xem lớp học phần" as LHP01
+  usecase "Tạo lớp học phần" as LHP02
+  usecase "Cập nhật lớp học phần" as LHP03
+  usecase "Đổi trạng thái lớp học phần" as LHP04
+  usecase "Nhập lớp học phần" as LHP05
+  usecase "Xem độ bám sát chuẩn đầu ra" as LHP06
+  LHP01 .up.> Base : <<extend>>
+  LHP02 .up.> Base : <<extend>>
+  LHP03 .up.> Base : <<extend>>
+  LHP04 .up.> Base : <<extend>>
+  LHP05 .up.> Base : <<extend>>
+  LHP06 .up.> Base : <<extend>>
+}
+
+ADMIN -- LHP01
+DEAN -- LHP01
+VICE_DEAN -- LHP01
+LECTURER -- LHP01
+ADMIN -- LHP02
+DEAN -- LHP02
+VICE_DEAN -- LHP02
+ADMIN -- LHP03
+DEAN -- LHP03
+VICE_DEAN -- LHP03
+ADMIN -- LHP04
+DEAN -- LHP04
+VICE_DEAN -- LHP04
+LECTURER -- LHP04
+ADMIN -- LHP05
+DEAN -- LHP05
+VICE_DEAN -- LHP05
+ADMIN -- LHP06
+DEAN -- LHP06
+VICE_DEAN -- LHP06
+LECTURER -- LHP06
+@enduml

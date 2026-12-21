@@ -1,0 +1,196 @@
+@startuml
+!pragma teoz true
+title UC_TB01 · Theo dõi thông báo
+
+actor "Quản trị viên, Trưởng khoa hoặc Phó khoa" as A
+boundary "NotificationsComponent" as UI
+control "AuthService" as Auth
+control "NotificationService" as F
+control "CoverageNotificationController" as C
+control "CoverageNotificationServiceImpl" as S
+control "UserPrincipal" as P
+participant "Role" as RoleType
+control "PageableValidationUtils" as V
+control "CoverageNotificationRepositoryCustomImpl" as Q
+entity "CoverageNotificationResponse" as D
+entity "PageResponse" as Page
+control "SectionService" as B0
+control "SectionController" as K0
+control "SyllabusService" as B1
+control "SyllabusController" as K1
+control "ProgramVersionService" as B2
+control "ProgramVersionController" as K2
+
+A -> UI : constructor()
+activate UI
+  UI -> UI : sessionKey()
+  activate UI
+    UI --> UI : identity: string
+  deactivate UI
+  UI -> UI : allowed()
+  activate UI
+    UI -> Auth : hasAnyRole([ADMIN, DEAN, VICE_DEAN])
+    activate Auth
+      Auth --> UI : boolean
+    deactivate Auth
+    UI --> UI : boolean
+  deactivate UI
+  opt Được mở danh sách
+    UI -> UI : load()
+    activate UI
+      UI -> F : list(page - 1, size, unread, resolved)
+      activate F
+        F -> F : inlineErrors()
+        activate F
+          F --> F : HttpContext
+        deactivate F
+        |||
+      deactivate F
+    deactivate UI
+    |||
+  deactivate UI
+  F ->> C : list(principal, page, size, unread, resolved)
+  activate C
+    note over F, C : GET /api/v1/notifications
+    C -> S : list(principal, page, size, unread, resolved)
+    activate S
+      S -> S : checkPrincipal(principal)
+      activate S
+        break principal == null
+          S --> S : AccessDeniedException
+        end
+        S -> P : isAdmin()
+        activate P
+          P -> RoleType : hasRole(roles, ADMIN)
+          activate RoleType
+            RoleType --> P : boolean
+          deactivate RoleType
+          P --> S : boolean
+        deactivate P
+        opt Không phải Quản trị viên
+          S -> P : isFacultyManager()
+          activate P
+            P -> RoleType : hasFacultyManager(roles)
+            activate RoleType
+              RoleType --> P : boolean
+            deactivate RoleType
+            P --> S : boolean
+          deactivate P
+          break Không quản lý khoa hoặc chưa có khoa
+            S --> S : AccessDeniedException
+          end
+        end
+        |||
+      deactivate S
+      S -> V : validate(page, size)
+      activate V
+        break page < 0 hoặc size ngoài 1–100
+          V --> S : PageableValidationException
+        end
+        |||
+      deactivate V
+      S -> P : isAdmin()
+      activate P
+        P -> RoleType : hasRole(roles, ADMIN)
+        activate RoleType
+          RoleType --> P : boolean
+        deactivate RoleType
+        P --> S : boolean
+      deactivate P
+      S -> Q : search(recipientId, facultyId, unread, resolved, pageable)
+      activate Q
+        Q --> S : Page<CoverageNotification> · createdAt DESC
+      deactivate Q
+      loop Mỗi thông báo trên trang
+        S -> S : toResponse(n)
+        activate S
+          S -> D : CoverageNotificationResponse(id, type, title, message, facultyId, sectionId,\nsyllabusId, programVersionId, affectedStudentCount, readAt, resolvedAt, createdAt)
+          activate D
+            D --> S : CoverageNotificationResponse
+          deactivate D
+          S --> S : CoverageNotificationResponse
+        deactivate S
+      end
+      S -> Page : from(mappedPage)
+      activate Page
+        Page -> Page : of(content, page, size, total)
+        activate Page
+          Page --> Page : PageResponse<CoverageNotificationResponse>
+        deactivate Page
+        Page --> S : PageResponse<CoverageNotificationResponse>
+      deactivate Page
+      S --> C : PageResponse<CoverageNotificationResponse>
+    deactivate S
+    C --> F : HTTP 200 · PageResponse<CoverageNotificationResponse>
+  deactivate C
+  activate F
+    F -->> UI : PageResponse<CoverageNotificationResponse>
+  deactivate F
+  activate UI
+    UI -> F : notifyChanged()
+    activate F
+      |||
+    deactivate F
+    ref over UI, F : Số thông báo chưa đọc
+    loop Mỗi thông báo trên trang
+      par Xem lớp học phần
+        UI -> B0 : getSection(n.sectionId)
+        activate B0
+          B0 -> K0 : getSection(id)
+          activate K0
+            note over B0, K0 : GET /api/v1/sections/{id}
+            ref over K0 : Xem lớp học phần
+            K0 --> B0 : HTTP 200 · SectionResponse
+          deactivate K0
+          B0 --> UI : ISection hoặc null khi lỗi
+        deactivate B0
+      else Xem đề cương
+        UI -> B1 : getSyllabusById(n.syllabusId)
+        activate B1
+          B1 -> K1 : getSyllabus(id)
+          activate K1
+            note over B1, K1 : GET /api/v1/syllabi/{id}
+            ref over K1 : Xem đề cương
+            K1 --> B1 : HTTP 200 · SyllabusResponse
+          deactivate K1
+          B1 --> UI : ISyllabus hoặc null khi lỗi
+        deactivate B1
+      else Tra cứu phiên bản chương trình
+        UI -> B2 : getProgramVersionById(n.programVersionId)
+        activate B2
+          B2 -> K2 : getProgramVersionById(id)
+          activate K2
+            note over B2, K2 : GET /api/v1/program-versions/{id}
+            ref over K2 : Tra cứu phiên bản chương trình
+            K2 --> B2 : HTTP 200 · ProgramVersionResponse
+          deactivate K2
+          B2 --> UI : IProgramVersion hoặc null khi lỗi
+        deactivate B2
+      end
+    end
+    |||
+  deactivate UI
+end
+opt Đổi bộ lọc
+  A -> UI : applyFilters()
+  activate UI
+    UI -> UI : load()
+    activate UI
+      ref over UI, F : Theo dõi thông báo
+      |||
+    deactivate UI
+    |||
+  deactivate UI
+end
+opt Đổi trang
+  A -> UI : changePage(page)
+  activate UI
+    UI -> UI : load()
+    activate UI
+      ref over UI, F : Theo dõi thông báo
+      |||
+    deactivate UI
+    |||
+  deactivate UI
+end
+@enduml

@@ -1,0 +1,319 @@
+@startuml
+!pragma teoz true
+title UC_ND02 · Lưu thay đổi người dùng · Bản đầy đủ
+
+actor "Quản trị viên" as A
+boundary "FormUsersComponent" as UI
+participant "UserService" as Client
+control "UserController" as C
+control "UserServiceImpl" as S
+participant "UserRepository" as R
+control "StringNormalizationUtils" as Norm
+control "Role" as RoleType
+control "ObjectIdUtils" as Id
+participant "FacultyRepository" as F
+entity "user: User" as U
+control "AuditLogHelper" as Audit
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+control "UserMapperImpl" as Mapper
+boundary "DetailUsersComponent" as Detail
+
+group Lưu thay đổi người dùng
+A -> UI : onSubmit()
+activate UI
+UI -> UI : validateBeforeSubmit()
+activate UI
+  UI -> UI : syncFacultyValidation()
+  activate UI
+  |||
+  deactivate UI
+UI --> UI : boolean
+deactivate UI
+alt validateBeforeSubmit() == true
+  UI -> UI : buildUpdateDto(raw)
+  activate UI
+  UI --> UI : IUserUpdateDTO
+  deactivate UI
+  UI -> Client : update(this.buildUpdateDto(raw), modalData.data.id)
+  activate Client
+  Client --> UI : Observable<IUser>
+  deactivate Client
+  |||
+  deactivate UI
+  Client ->> C : updateUser(id, request, principal)
+  activate C
+  note over Client, C : PUT /api/v1/users/{id}
+  C -> S : updateUser(id, request, currentUserId)
+  activate S
+  S -> S : validateObjectId(id)
+  activate S
+  |||
+  deactivate S
+  S -> R : findById(id)
+  activate R
+  R --> S : Optional<User>
+  deactivate R
+  S -> Norm : normalizeEmail(request.getEmail())
+  activate Norm
+  Norm --> S : normalizedEmail: String
+  deactivate Norm
+  opt Email thay đổi khi bỏ qua chữ hoa và chữ thường
+    S -> R : findByEmail(normalizedEmail)
+    activate R
+    R --> S : Optional<User>
+    deactivate R
+  end
+  alt Email thuộc người dùng khác
+    S --> C : throw AppException
+    deactivate S
+    C --> Client : HTTP 409 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> UI : err: HttpErrorResponse
+    deactivate Client
+    |||
+    activate UI
+    UI -> UI : showServerError(toUserError(err))
+    activate UI
+    |||
+    deactivate UI
+    |||
+    deactivate UI
+    |||
+  else Email hợp lệ
+    activate C
+    activate S
+    S -> S : hasAdminRole(user.getRoles())
+    activate S
+    S --> S : targetHasAdmin: boolean
+    deactivate S
+    S -> S : hasAdminRole(request.getRoles())
+    activate S
+    S --> S : newRolesHaveAdmin: boolean
+    deactivate S
+    opt targetHasAdmin && !newRolesHaveAdmin
+      opt currentUserId == null hoặc khác id, và user.getStatus() == UserStatus.ACTIVE
+        S -> R : countByRolesContainingAndStatus(Role.ADMIN, UserStatus.ACTIVE)
+        activate R
+        R --> S : activeAdminCount: long
+        deactivate R
+      end
+    end
+    alt Tự gỡ quyền hoặc gỡ quyền của quản trị viên hoạt động cuối cùng
+      S --> C : throw BusinessRuleViolationException
+      deactivate S
+      C --> Client : HTTP 422 · ErrorResponse
+      deactivate C
+      activate Client
+      Client --> UI : err: HttpErrorResponse
+      deactivate Client
+      |||
+      activate UI
+      UI -> UI : showServerError(toUserError(err))
+      activate UI
+      |||
+      deactivate UI
+      |||
+      deactivate UI
+      |||
+    else Đủ điều kiện cập nhật
+      activate C
+      activate S
+      S -> S : resolveAndValidateFacultyId(request.getFacultyId(), request.getRoles())
+      activate S
+        S -> RoleType : requiresFaculty(roles)
+        activate RoleType
+        RoleType --> S : boolean
+        deactivate RoleType
+        opt normalized != null
+          S -> Id : requireValid(normalized, "facultyId")
+          activate Id
+          |||
+          deactivate Id
+          S -> F : findById(normalized)
+          activate F
+          F --> S : Optional<Faculty>
+          deactivate F
+        end
+      S --> S : String
+      deactivate S
+      S -> U : setEmail(normalizedEmail)
+      activate U
+      |||
+      deactivate U
+      S -> U : setFullName(request.getFullName())
+      activate U
+      |||
+      deactivate U
+      S -> U : setFacultyId(newFacultyId)
+      activate U
+      |||
+      deactivate U
+      S -> U : setRoles(...)
+      activate U
+      |||
+      deactivate U
+      S -> U : setUpdatedAt(now)
+      activate U
+      |||
+      deactivate U
+      S -> R : save(user)
+      activate R
+      R --> S : user: User
+      deactivate R
+      opt previousFacultyId khác newFacultyId
+        S -> R : incrementTokenVersion(id)
+        activate R
+        R --> S : long
+        deactivate R
+        S -> R : findById(id)
+        activate R
+        R --> S : Optional<User>
+        deactivate R
+      end
+      S -> Audit : record(auditService, AuditAction.UPDATE, "users", user.getId(), ...)
+      activate Audit
+        opt auditService != null && id != null && id không trống
+          Audit -> AuditWriter : record(action, entity, before, after, reason)
+          activate AuditWriter
+            AuditWriter -> AuditWriter : resolveCurrentUserId()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : userId: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : resolveClientIp()
+            activate AuditWriter
+            AuditWriter --> AuditWriter : ip: String
+            deactivate AuditWriter
+            AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+            activate AuditWriter
+              AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+              activate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(before)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedBefore: Object
+                deactivate AuditMapper
+                AuditMapper -> AuditMapper : sanitize(after)
+                activate AuditMapper
+                AuditMapper --> AuditMapper : sanitizedAfter: Object
+                deactivate AuditMapper
+              AuditMapper --> AuditWriter : auditLog: AuditLog
+              deactivate AuditMapper
+              AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+              activate AuditWriter
+              AuditWriter --> AuditWriter : String
+              deactivate AuditWriter
+              AuditWriter -> AuditDoc : setFacultyId(...)
+              activate AuditDoc
+              |||
+              deactivate AuditDoc
+              AuditWriter -> AuditRepo : save(auditLog)
+              activate AuditRepo
+              AuditRepo --> AuditWriter : saved: AuditLog
+              deactivate AuditRepo
+            |||
+            deactivate AuditWriter
+          |||
+          deactivate AuditWriter
+        end
+      deactivate Audit
+      S -> S : toResponse(user)
+      activate S
+        opt facultyRepository != null và user.getFacultyId() có giá trị
+          S -> F : findById(user.getFacultyId())
+          activate F
+          F --> S : Optional<Faculty>
+          deactivate F
+        end
+        S -> Mapper : toResponse(user, faculty)
+        activate Mapper
+        Mapper --> S : UserResponse
+        deactivate Mapper
+      S --> S : UserResponse
+      deactivate S
+      S --> C : UserResponse
+      deactivate S
+      C --> Client : HTTP 200 · UserResponse
+      deactivate C
+      activate Client
+      Client --> UI : updated: IUser
+      deactivate Client
+      UI -> Detail : onFormClosed()
+      activate Detail
+      |||
+      deactivate Detail
+    end
+  end
+else Biểu mẫu chưa hợp lệ
+  activate UI
+  |||
+  deactivate UI
+end
+end
+
+group Tải hồ sơ người dùng cần cập nhật
+A -> Detail : constructor()
+activate Detail
+activate Detail
+Detail -> Detail : load(id)
+activate Detail
+  Detail -> Client : getById(id)
+  activate Client
+  Client --> Detail : Observable<IUser>
+  deactivate Client
+Detail --> Detail : Observable<ILoadResult>
+deactivate Detail
+|||
+deactivate Detail
+Client ->> C : getUserById(id)
+activate C
+note over Client, C : GET /api/v1/users/{id}
+C -> S : getUserById(id)
+activate S
+S -> S : validateObjectId(id)
+activate S
+|||
+deactivate S
+S -> R : findById(id)
+activate R
+R --> S : Optional<User>
+deactivate R
+alt Không tìm thấy người dùng
+  S --> C : throw ResourceNotFoundException
+  deactivate S
+  C --> Client : HTTP 404 · ErrorResponse
+  deactivate C
+  activate Client
+  Client --> Detail : err: HttpErrorResponse
+  deactivate Client
+  |||
+else Có người dùng
+  activate C
+  activate S
+  S -> S : toResponse(user)
+  activate S
+    opt facultyRepository != null và user.getFacultyId() có giá trị
+      S -> F : findById(user.getFacultyId())
+      activate F
+      F --> S : Optional<Faculty>
+      deactivate F
+    end
+    S -> Mapper : toResponse(user, faculty)
+    activate Mapper
+    Mapper --> S : UserResponse
+    deactivate Mapper
+  S --> S : UserResponse
+  deactivate S
+  S --> C : UserResponse
+  deactivate S
+  C --> Client : HTTP 200 · UserResponse
+  deactivate C
+  activate Client
+  Client --> Detail : user: IUser
+  deactivate Client
+end
+end
+
+@enduml

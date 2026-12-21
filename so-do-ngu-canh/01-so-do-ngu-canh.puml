@@ -1,0 +1,28 @@
+@startuml
+title Sơ đồ ngữ cảnh hệ thống quản lý và đo lường chuẩn đầu ra
+left to right direction
+
+actor "Quản trị viên" as Admin
+actor "Trưởng khoa" as Dean
+actor "Phó khoa" as ViceDean
+actor "Giảng viên" as Lecturer
+actor "Khách" as Guest
+rectangle "Google\nDịch vụ xác thực" as Google
+
+rectangle "Hệ thống quản lý, đo lường\nvà phân tích chuẩn đầu ra" as System
+
+Admin --> System : Quản lý tài khoản, Khoa,\nphân quyền và năm học
+Dean --> System : Quản lý CTĐT, học phần, lớp;\nxem kết quả và báo cáo
+ViceDean --> System : Quản lý học thuật theo Khoa;\nxem kết quả và báo cáo
+Lecturer --> System : Thiết lập bài đánh giá, nhập điểm;\nxem kết quả và truy vết
+Guest --> System : Tra cứu thông tin học thuật công khai
+
+System --> Admin : Kết quả quản trị
+System --> Dean : Kết quả đo lường, báo cáo
+System --> ViceDean : Kết quả đo lường, báo cáo
+System --> Lecturer : Kết quả kiểm tra, đo lường và báo cáo
+System --> Guest : Danh mục và thông tin công khai
+
+System --> Google : Yêu cầu khóa công khai xác thực
+Google --> System : Khóa công khai xác thực ID Token
+@enduml

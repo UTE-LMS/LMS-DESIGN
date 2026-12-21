@@ -1,0 +1,263 @@
+@startuml
+!pragma teoz true
+title UC_ND01 · Tạo người dùng · Bản đầy đủ
+
+actor "Quản trị viên" as A
+boundary "FormUsersComponent" as UI
+participant "UserService" as Client
+control "UserController" as C
+control "UserServiceImpl" as S
+control "StringNormalizationUtils" as Norm
+control "PasswordPolicyValidator" as Policy
+participant "UserRepository" as R
+control "Role" as RoleType
+control "ObjectIdUtils" as Id
+participant "FacultyRepository" as F
+control "AuditLogHelper" as Audit
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+control "UserMapperImpl" as Mapper
+boundary "DetailUsersComponent" as Detail
+participant "FacultyService" as Client2
+control "FacultyController" as C2
+control "PageableValidationUtils" as PageUtil
+control "FacultyServiceImpl" as S2
+participant "PageResponse" as FacultyPageDto
+
+group Tạo người dùng
+A -> UI : onSubmit()
+activate UI
+UI -> UI : validateBeforeSubmit()
+activate UI
+  UI -> UI : syncFacultyValidation()
+  activate UI
+  |||
+  deactivate UI
+UI --> UI : boolean
+deactivate UI
+alt validateBeforeSubmit() == true
+  UI -> UI : buildCreateDto(raw)
+  activate UI
+  UI --> UI : IUserCreateDTO
+  deactivate UI
+  UI -> Client : create(this.buildCreateDto(raw))
+  activate Client
+  Client --> UI : Observable<IUser>
+  deactivate Client
+  |||
+  deactivate UI
+  Client ->> C : createUser(request)
+  activate C
+  note over Client, C : POST /api/v1/users
+  C -> S : createUser(request)
+  activate S
+  S -> Norm : normalizeUsername(request.getUsername())
+  activate Norm
+  Norm --> S : normalizedUsername: String
+  deactivate Norm
+  S -> Norm : normalizeEmail(request.getEmail())
+  activate Norm
+  Norm --> S : normalizedEmail: String
+  deactivate Norm
+  S -> Policy : validate(request.getPassword())
+  activate Policy
+  |||
+  deactivate Policy
+  S -> R : existsByUsername(normalizedUsername)
+  activate R
+  R --> S : boolean
+  deactivate R
+  opt Tên đăng nhập chưa được dùng
+    S -> R : existsByEmail(normalizedEmail)
+    activate R
+    R --> S : boolean
+    deactivate R
+  end
+  alt Tên đăng nhập hoặc email đã có
+    S --> C : throw AppException
+    deactivate S
+    C --> Client : HTTP 409 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> UI : err: HttpErrorResponse
+    deactivate Client
+    |||
+    activate UI
+    UI -> UI : showServerError(toUserError(err))
+    activate UI
+    |||
+    deactivate UI
+    |||
+    deactivate UI
+    |||
+  else Tên đăng nhập và email chưa được dùng
+    activate C
+    activate S
+    S -> S : resolveAndValidateFacultyId(request.getFacultyId(), request.getRoles())
+    activate S
+      S -> RoleType : requiresFaculty(roles)
+      activate RoleType
+      RoleType --> S : boolean
+      deactivate RoleType
+      opt normalized != null
+        S -> Id : requireValid(normalized, "facultyId")
+        activate Id
+        |||
+        deactivate Id
+        S -> F : findById(normalized)
+        activate F
+        F --> S : Optional<Faculty>
+        deactivate F
+      end
+    S --> S : String
+    deactivate S
+    S -> R : save(user)
+    activate R
+    R --> S : user: User
+    deactivate R
+    S -> Audit : record(auditService, AuditAction.CREATE, "users", user.getId(), ...)
+    activate Audit
+      opt auditService != null && id != null && id không trống
+        Audit -> AuditWriter : record(action, entity, before, after, reason)
+        activate AuditWriter
+          AuditWriter -> AuditWriter : resolveCurrentUserId()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : userId: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : resolveClientIp()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : ip: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+          activate AuditWriter
+            AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+            activate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(before)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedBefore: Object
+              deactivate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(after)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedAfter: Object
+              deactivate AuditMapper
+            AuditMapper --> AuditWriter : auditLog: AuditLog
+            deactivate AuditMapper
+            AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+            activate AuditWriter
+            AuditWriter --> AuditWriter : String
+            deactivate AuditWriter
+            AuditWriter -> AuditDoc : setFacultyId(...)
+            activate AuditDoc
+            |||
+            deactivate AuditDoc
+            AuditWriter -> AuditRepo : save(auditLog)
+            activate AuditRepo
+            AuditRepo --> AuditWriter : saved: AuditLog
+            deactivate AuditRepo
+          |||
+          deactivate AuditWriter
+        |||
+        deactivate AuditWriter
+      end
+    deactivate Audit
+    S -> S : toResponse(user)
+    activate S
+      opt facultyRepository != null và user.getFacultyId() có giá trị
+        S -> F : findById(user.getFacultyId())
+        activate F
+        F --> S : Optional<Faculty>
+        deactivate F
+      end
+      S -> Mapper : toResponse(user, faculty)
+      activate Mapper
+      Mapper --> S : UserResponse
+      deactivate Mapper
+    S --> S : UserResponse
+    deactivate S
+    S --> C : UserResponse
+    deactivate S
+    C --> Client : HTTP 201 · UserResponse
+    deactivate C
+    activate Client
+    Client --> UI : created: IUser
+    deactivate Client
+    UI -> Detail : onFormClosed()
+    activate Detail
+    |||
+    deactivate Detail
+  end
+else Biểu mẫu chưa hợp lệ
+  activate UI
+  |||
+  deactivate UI
+end
+end
+
+group UC_ND01 và UC_ND02 · Tải khoa đang hoạt động cho biểu mẫu
+A -> UI : ngOnInit()
+activate UI
+[-> UI : ngOnInit()
+activate UI
+UI -> UI : createForm()
+activate UI
+|||
+deactivate UI
+UI -> UI : loadActiveFaculties()
+activate UI
+UI -> Client2 : getFaculties(0, 100, undefined, true)
+activate Client2
+Client2 --> UI : Observable<IPagedResults<IFaculty>>
+deactivate Client2
+deactivate UI
+|||
+deactivate UI
+
+Client2 ->> C2 : getFaculties(page, size, search, isActive)
+activate C2
+note over Client2, C2 : GET /api/v1/faculties
+C2 -> PageUtil : validate(page, size)
+activate PageUtil
+|||
+deactivate PageUtil
+C2 -> S2 : getFaculties(page, size, search, isActive)
+activate S2
+S2 -> PageUtil : validate(page, size)
+activate PageUtil
+|||
+deactivate PageUtil
+S2 -> F : findByIsActive(isActive, pageable)
+activate F
+F --> S2 : facultyPage: Page<Faculty>
+deactivate F
+loop Mỗi khoa trong trang
+  S2 -> S2 : toResponse(faculty)
+  activate S2
+    S2 -> R : countByFacultyIdAndRolesIn(faculty.getId(), Role.facultyManagerRoles())
+    activate R
+    R --> S2 : pmCount: long
+    deactivate R
+  S2 --> S2 : FacultyResponse
+  deactivate S2
+end
+S2 -> FacultyPageDto : of(content, facultyPage.getNumber(), facultyPage.getSize(), facultyPage.getTotalElements())
+activate FacultyPageDto
+FacultyPageDto --> S2 : PageResponse<FacultyResponse>
+deactivate FacultyPageDto
+S2 --> C2 : PageResponse<FacultyResponse>
+deactivate S2
+C2 --> Client2 : HTTP 200 · PageResponse<FacultyResponse>
+deactivate C2
+activate Client2
+loop Mỗi khoa trong trang
+  Client2 -> Client2 : normalizeFaculty(item)
+  activate Client2
+  Client2 --> Client2 : IFaculty
+  deactivate Client2
+end
+Client2 --> UI : res: IPagedResults<IFaculty>
+deactivate Client2
+end
+
+@enduml

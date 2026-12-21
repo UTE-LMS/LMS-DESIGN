@@ -1,0 +1,182 @@
+@startuml
+!pragma teoz true
+title UC_CT04 · Tra cứu phiên bản chương trình [getProgramVersionById()] · Bản đầy đủ
+
+actor "Người dùng đã đăng nhập" as A
+boundary "DetailCurriculumVersionComponent" as UI
+participant "ProgramVersionService" as Client
+control "ProgramVersionController" as C
+control "ProgramVersionServiceImpl" as B1
+participant "ObjectIdUtils" as Obj
+participant "ProgramVersionRepository" as VR
+control "GlobalExceptionHandler" as ExceptionHandler
+participant "ProgramRepository" as PR
+participant "PloRepository" as LR
+participant "PiRepository" as IR
+participant "ProgramVersionMapperImpl" as VM
+boundary "ListCurriculumVersionsComponent" as UI2
+participant "PageableValidationUtils" as PgUtil
+participant "MongoCountUtils" as MC
+participant "PageResponse" as PG
+
+group Tra cứu phiên bản chương trình
+A -> UI : loadData()
+activate UI
+UI -> Client : getProgramVersionById(vId)
+activate Client
+Client --> UI : Observable<IProgramVersion>
+deactivate Client
+deactivate UI
+Client ->> C : getProgramVersionById(id)
+activate C
+note over Client, C : GET /api/v1/program-versions/{id}
+C -> B1 : getProgramVersionById(id)
+activate B1
+B1 -> B1 : requireProgramVersion(id)
+activate B1
+  B1 -> Obj : requireValid(id, "id")
+  activate Obj
+  |||
+  deactivate Obj
+  B1 -> VR : findById(id)
+  activate VR
+  VR --> B1 : Optional<ProgramVersion>
+  deactivate VR
+  break Không tìm thấy phiên bản theo id
+    B1 --> C : ResourceNotFoundException
+    C -> ExceptionHandler : handleResourceNotFound(ex, request)
+    activate ExceptionHandler
+    ExceptionHandler --> Client : HTTP 404 · ErrorResponse
+    deactivate ExceptionHandler
+  end
+B1 --> B1 : ProgramVersion
+deactivate B1
+B1 -> B1 : toResponse(pv)
+activate B1
+  opt pv.getProgramId() != null && pv.getProgramId() không trống
+    B1 -> PR : findById(pv.getProgramId())
+    activate PR
+    PR --> B1 : Optional<Program>
+    deactivate PR
+  end
+  B1 -> LR : countByProgramVersionId(pv.getId())
+  activate LR
+  LR --> B1 : ploCount: long
+  deactivate LR
+  B1 -> IR : countByProgramVersionId(pv.getId())
+  activate IR
+  IR --> B1 : piCount: long
+  deactivate IR
+  B1 -> VM : toResponse(pv, program, ploCount, piCount)
+  activate VM
+  VM --> B1 : ProgramVersionResponse
+  deactivate VM
+B1 --> B1 : ProgramVersionResponse
+deactivate B1
+B1 --> C : ProgramVersionResponse
+deactivate B1
+C --> Client : HTTP 200 · ProgramVersionResponse
+deactivate C
+activate Client
+Client --> UI : IProgramVersion
+deactivate Client
+end
+
+group Tra cứu phiên bản chương trình
+A -> UI2 : onSelectProgram(programId)
+activate UI2
+UI2 -> UI2 : loadVersions()
+activate UI2
+UI2 -> Client : getProgramVersions(this.page() - 1, thisCount, progId)
+activate Client
+Client --> UI2 : Observable<IPagedResults<IProgramVersion>>
+deactivate Client
+deactivate UI2
+deactivate UI2
+Client ->> C : getProgramVersions(page, size, programId, facultyId, cohort, status, search)
+activate C
+note over Client, C : GET /api/v1/program-versions
+C -> PgUtil : validate(page, size)
+activate PgUtil
+|||
+deactivate PgUtil
+C -> B1 : getProgramVersions(page != null ? page : PageableValidationUtils.DEFAULT_PAGE, size != null ? size : PageableValidationUtils.DEFAULT_SIZE, programId, facultyId, cohort, status,\nsearch)
+activate B1
+B1 -> PgUtil : validate(page, size)
+activate PgUtil
+|||
+deactivate PgUtil
+alt Không có bộ lọc khoa, khóa áp dụng, trạng thái hoặc từ khóa
+  alt cleanProgramId == null
+    B1 -> VR : findAll(pageable)
+    activate VR
+    VR --> B1 : versionPage: Page<ProgramVersion>
+    deactivate VR
+  else Có chương trình được chọn
+    B1 -> Obj : requireValid(cleanProgramId, "programId")
+    activate Obj
+    |||
+    deactivate Obj
+    B1 -> VR : findByProgramId(cleanProgramId, pageable)
+    activate VR
+    VR --> B1 : versionPage: Page<ProgramVersion>
+    deactivate VR
+  end
+else Có bộ lọc bổ sung
+  opt cleanProgramId != null
+    B1 -> Obj : requireValid(cleanProgramId, "programId")
+    activate Obj
+    |||
+    deactivate Obj
+  end
+  opt cleanFacultyId != null
+    B1 -> Obj : requireValid(cleanFacultyId, "facultyId")
+    activate Obj
+    |||
+    deactivate Obj
+    B1 -> PR : findByFacultyId(cleanFacultyId)
+    activate PR
+    PR --> B1 : List<Program>
+    deactivate PR
+  end
+end
+opt Có dữ liệu phiên bản để ánh xạ
+  B1 -> B1 : toResponses(versions)
+  activate B1
+    opt programIds không trống
+      B1 -> PR : findAllById(programIds)
+      activate PR
+      PR --> B1 : List<Program>
+      deactivate PR
+    end
+    B1 -> MC : countByObjectIdField(mongoTemplate, Plo.class, "programVersionId", versionIds)
+    activate MC
+    MC --> B1 : ploCounts: Map<String, Long>
+    deactivate MC
+    B1 -> MC : countByObjectIdField(mongoTemplate, Pi.class, "programVersionId", versionIds)
+    activate MC
+    MC --> B1 : piCounts: Map<String, Long>
+    deactivate MC
+    loop Mỗi phiên bản
+      B1 -> VM : toResponse(pv, program, ploCount, piCount)
+      activate VM
+      VM --> B1 : ProgramVersionResponse
+      deactivate VM
+    end
+  B1 --> B1 : List<ProgramVersionResponse>
+  deactivate B1
+end
+B1 -> PG : of(content, page, size, total)
+activate PG
+PG --> B1 : PageResponse<ProgramVersionResponse>
+deactivate PG
+B1 --> C : PageResponse<ProgramVersionResponse>
+deactivate B1
+C --> Client : HTTP 200 · PageResponse<ProgramVersionResponse>
+deactivate C
+activate Client
+Client --> UI2 : IPagedResults<IProgramVersion>
+deactivate Client
+end
+
+@enduml

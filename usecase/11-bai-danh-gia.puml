@@ -1,0 +1,77 @@
+@startuml
+left to right direction
+actor "Quản trị viên" as Admin
+actor "Lãnh đạo khoa" as Faculty
+actor "Trưởng khoa" as Dean
+actor "Phó khoa" as ViceDean
+actor "Giảng viên" as Lecturer
+Faculty <|-- Dean
+Faculty <|-- ViceDean
+
+package "Khung bài đánh giá của đề cương" {
+  usecase "Quản lý khung bài đánh giá" as Template
+  usecase "Xem khung bài đánh giá đề cương" as BDG02
+  usecase "Tạo khung bài đánh giá đề cương" as BDG03
+  usecase "Nhập khung bài đánh giá đề cương" as BDG04
+  BDG02 .up.> Template : <<extend>>
+  BDG03 .up.> Template : <<extend>>
+  BDG04 .up.> Template : <<extend>>
+}
+
+package "Bài đánh giá của lớp học phần" {
+  usecase "Quản lý bài đánh giá lớp" as Section
+  usecase "Xem bài đánh giá lớp" as BDG01
+  usecase "Tạo bài đánh giá lớp" as BDG05
+  usecase "Nhập bài đánh giá lớp" as BDG08
+  BDG01 .up.> Section : <<extend>>
+  BDG05 .up.> Section : <<extend>>
+  BDG08 .up.> Section : <<extend>>
+}
+
+package "Thông tin và ma trận bài đánh giá" {
+  usecase "Quản lý ma trận bài đánh giá" as Matrix
+  usecase "Cập nhật bài đánh giá" as BDG06
+  usecase "Xóa bài đánh giá" as BDG07
+  usecase "Thiết lập ma trận câu hỏi và CLO" as BDG09
+  usecase "Nhập ma trận câu hỏi và CLO từ tệp" as BDG10
+  usecase "Xem độ phủ chuẩn đầu ra của bài đánh giá" as BDG11
+  usecase "Khóa ma trận bài đánh giá" as BDG12
+  usecase "Mở khóa ma trận bài đánh giá" as BDG13
+  BDG06 .up.> Matrix : <<extend>>
+  BDG07 .up.> Matrix : <<extend>>
+  BDG09 .up.> Matrix : <<extend>>
+  BDG10 .up.> Matrix : <<extend>>
+  BDG11 .up.> Matrix : <<extend>>
+  BDG12 .up.> Matrix : <<extend>>
+  BDG13 .up.> Matrix : <<extend>>
+}
+
+package "Bảng điểm và kết quả chuẩn đầu ra" {
+  usecase "Tra cứu điểm và kết quả cấp bài" as Result
+  usecase "Xem bảng điểm bài đánh giá" as BDG14
+  usecase "Xuất bảng điểm bài đánh giá" as BDG15
+  usecase "Xem kết quả đo của bài đánh giá" as BDG16
+  BDG14 .up.> Result : <<extend>>
+  BDG15 .up.> Result : <<extend>>
+  BDG16 .up.> Result : <<extend>>
+}
+
+Admin -- Template
+Faculty -- Template : theo quyền trên đề cương
+Admin -- Section
+Faculty -- Section : trong khoa
+Admin -- Matrix
+Faculty -- Matrix : theo quyền trên lớp hoặc đề cương
+Admin -- Result
+Faculty -- Result : trong khoa
+Lecturer -- BDG02 : soạn đề cương hoặc phụ trách lớp của học phần
+Lecturer -- BDG03 : được phân công soạn đề cương
+Lecturer -- BDG04 : được phân công soạn đề cương
+Lecturer -- Section : lớp phụ trách
+Lecturer -- Matrix : theo quyền trên lớp hoặc đề cương
+Lecturer -- Result : lớp phụ trách
+Admin -- BDG12
+Lecturer -- BDG12 : lớp phụ trách
+Admin -- BDG13
+Lecturer -- BDG13 : lớp phụ trách
+@enduml

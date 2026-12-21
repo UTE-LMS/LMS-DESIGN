@@ -1,0 +1,124 @@
+@startuml
+!pragma teoz true
+title UC_TB01 · Số thông báo chưa đọc
+
+actor "Quản trị viên, Trưởng khoa hoặc Phó khoa" as A
+boundary "ManagementHeaderComponent" as H
+control "AuthService" as Auth
+control "NotificationService" as F
+control "CoverageNotificationController" as C
+control "CoverageNotificationServiceImpl" as S
+control "UserPrincipal" as P
+participant "Role" as RoleType
+participant "CoverageNotificationRepository" as R
+
+A -> H : ngOnInit()
+activate H
+  H -> H : refreshUserInfo()
+  activate H
+    H -> Auth : getUsername()
+    activate Auth
+      Auth --> H : username
+    deactivate Auth
+    H -> Auth : getNameOfLogin()
+    activate Auth
+      Auth --> H : fullName
+    deactivate Auth
+    H -> Auth : getRoles()
+    activate Auth
+      Auth --> H : roles
+    deactivate Auth
+    |||
+  deactivate H
+  loop Lần đầu, thay đổi thông báo, thay đổi phiên hoặc cửa sổ được kích hoạt
+    H -> H : refreshUserInfo()
+    activate H
+      H -> Auth : getUsername()
+      activate Auth
+        Auth --> H : username
+      deactivate Auth
+      H -> Auth : getNameOfLogin()
+      activate Auth
+        Auth --> H : fullName
+      deactivate Auth
+      H -> Auth : getRoles()
+      activate Auth
+        Auth --> H : roles
+      deactivate Auth
+      |||
+    deactivate H
+    opt canSeeNotifications()
+      H -> F : unreadCount()
+      activate F
+        F -> F : inlineErrors()
+        activate F
+          F --> F : HttpContext
+        deactivate F
+        |||
+      deactivate F
+    deactivate H
+    F ->> C : unreadCount(principal)
+    activate C
+      note over F, C : GET /api/v1/notifications/unread-count
+      C -> S : unreadCount(principal)
+      activate S
+        S -> S : checkPrincipal(principal)
+        activate S
+          break principal == null
+            S --> S : AccessDeniedException
+          end
+          S -> P : isAdmin()
+          activate P
+            P -> RoleType : hasRole(roles, ADMIN)
+            activate RoleType
+              RoleType --> P : boolean
+            deactivate RoleType
+            P --> S : boolean
+          deactivate P
+          opt Không phải Quản trị viên
+            S -> P : isFacultyManager()
+            activate P
+              P -> RoleType : hasFacultyManager(roles)
+              activate RoleType
+                RoleType --> P : boolean
+              deactivate RoleType
+              P --> S : boolean
+            deactivate P
+            break Không quản lý khoa hoặc chưa có khoa
+              S --> S : AccessDeniedException
+            end
+          end
+          |||
+        deactivate S
+        S -> P : isAdmin()
+        activate P
+          P -> RoleType : hasRole(roles, ADMIN)
+          activate RoleType
+            RoleType --> P : boolean
+          deactivate RoleType
+          P --> S : boolean
+        deactivate P
+        alt Quản trị viên
+          S -> R : countByRecipientIdAndReadAtIsNull(principal.getId())
+          activate R
+            R --> S : long
+          deactivate R
+        else Trưởng khoa hoặc Phó khoa
+          S -> R : countByRecipientIdAndFacultyIdAndReadAtIsNull(principal.getId(), principal.getFacultyId())
+          activate R
+            R --> S : long
+          deactivate R
+        end
+        S --> C : long
+      deactivate S
+      C --> F : HTTP 200 · {count: long}
+    deactivate C
+    activate F
+      F -->> H : {count: long}
+    deactivate F
+    activate H
+    end
+  end
+  |||
+deactivate H
+@enduml

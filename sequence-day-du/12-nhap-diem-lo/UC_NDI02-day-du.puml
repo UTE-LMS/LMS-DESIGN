@@ -1,0 +1,493 @@
+@startuml
+!pragma teoz true
+title UC_NDI02 · Tạo lô nhập điểm · Bản đầy đủ
+
+actor "ADMIN hoặc giảng viên được phân công trên lớp" as A
+boundary "ScoreImportComponent" as UI
+participant "ScoreImportService" as Client
+control "ImportBatchController" as C
+control "ScopeAuthorizationServiceImpl" as Auth
+control "TeachingScopeChecker" as T
+participant "CourseSectionRepository" as XR
+control "CatalogScopeChecker" as K
+control "GlobalExceptionHandler" as E
+control "ImportBatchServiceImpl" as S
+participant "ObjectIdUtils" as O
+participant "AssessmentRepository" as AR
+control "ScoreModificationGuard" as Guard
+participant "ImportFiles" as Files
+control "ImportColumnMappingResolver" as Res
+participant "ChecksumUtils" as Hash
+participant "ImportBatchRepository" as BR
+control "XlsxCsvConverter" as XL
+control "ScoreCsvParser" as CSV
+control "EnrollmentCsvParser" as EC
+entity "ScoreCsvParser.Row" as Row
+entity "ScoreCsvParser.Table" as Tbl
+control "AssessmentItemValidator" as Val
+participant "CloRepository" as CLR
+control "LocalImportFileStorage" as Store
+control "ImportBatchMapperImpl" as M
+entity "ImportFilePreviewResponse" as Preview
+
+group Tạo lô nhập điểm
+A -> UI : uploadAndValidate()
+activate UI
+  UI -> Client : createBatch(currentAss.sectionId, currentAss.id, currentFile, undefined, policy, this.sourceSystem(), trimmedReason)
+  activate Client
+  Client --> UI : Observable<IImportBatch>
+  deactivate Client
+deactivate UI
+Client ->> C : createBatch(sectionId, assessmentId, file, reimportPolicy, reason, sourceSystem, columnMapping, principal)
+activate C
+note over Client, C : POST /api/v1/sections/{sectionId}/assessments/{assessmentId}/import-batches
+opt Vai trò ADMIN hoặc LECTURER
+  C -> Auth : canManageImportBatch(principal, sectionId)
+  activate Auth
+    Auth -> T : canManageImportBatch(principal, sectionId)
+    activate T
+      opt Không phải ADMIN và có vai trò LECTURER
+        T -> XR : findById(sectionId)
+        activate XR
+        XR --> T : Optional<CourseSection>
+        deactivate XR
+        opt Tìm thấy lớp
+          T -> K : isAssignedLecturer(section, principal.getId())
+          activate K
+          K --> T : boolean
+          deactivate K
+        end
+      end
+    T --> Auth : boolean
+    deactivate T
+  Auth --> C : boolean
+  deactivate Auth
+end
+alt ADMIN hoặc giảng viên được phân công trên lớp
+  C -> C : parseMapping(columnMapping)
+  activate C
+    opt Có chuỗi ánh xạ cột
+      break Chuỗi ánh xạ không hợp lệ
+        C -> E : handleAppException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 400 · ErrorResponse
+      end
+    end
+  C --> C : ImportColumnMappingDto hoặc null
+  deactivate C
+  C -> S : createBatch(sectionId, assessmentId, fileName, content, request, principal)
+  activate S
+    S -> S : requireSection(sectionId)
+    activate S
+      S -> O : requireValid(sectionId, "sectionId")
+      activate O
+      |||
+      deactivate O
+      S -> XR : findById(sectionId)
+      activate XR
+      XR --> S : Optional<CourseSection>
+      deactivate XR
+      break Không tìm thấy lớp học phần
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+    S --> S : CourseSection
+    deactivate S
+    S -> S : requireSectionAssessment(section, assessmentId)
+    activate S
+      S -> O : requireValid(assessmentId, "assessmentId")
+      activate O
+      |||
+      deactivate O
+      S -> AR : findById(assessmentId)
+      activate AR
+      AR --> S : Optional<Assessment>
+      deactivate AR
+      break Không tìm thấy bài đánh giá của lớp
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+    S --> S : Assessment
+    deactivate S
+    S -> S : requireScoreEntryAllowed(section, assessment)
+    activate S
+      S -> Guard : verifyScoreEntryAllowed(section, assessment)
+      activate Guard
+        break Lớp đã khóa sổ điểm hoặc cấu trúc bài đánh giá chưa khóa
+          Guard --> S : BusinessRuleViolationException
+          S --> C : BusinessRuleViolationException
+          C -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 422 · ErrorResponse
+        end
+      deactivate Guard
+    deactivate S
+    S -> Files : isXlsx(fileName)
+    activate Files
+    Files --> S : boolean
+    deactivate Files
+    S -> Res : resolveSource(request, xlsx)
+    activate Res
+    Res --> S : ImportSourceSystem
+    deactivate Res
+    S -> S : resolveReimportPolicy(request)
+    activate S
+      break Thiếu chính sách nhập lại
+        S --> C : AppException
+        C -> E : handleAppException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 400 · ErrorResponse
+      end
+      break Chính sách chưa hỗ trợ
+        S --> C : BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+      end
+    S --> S : ReimportPolicy
+    deactivate S
+    S -> S : resolveReason(request, policy)
+    activate S
+      break Ghi đè mà thiếu lý do hoặc lý do quá 500 ký tự
+        S --> C : AppException
+        C -> E : handleAppException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 400 · ErrorResponse
+      end
+    S --> S : String hoặc null
+    deactivate S
+    S -> Hash : sha256Hex(content)
+    activate Hash
+    Hash --> S : String
+    deactivate Hash
+    opt policy == REJECT_ON_CONFLICT
+      S -> BR : existsBySectionIdAndAssessmentIdAndFileChecksumAndStatus(section.getId(), assessment.getId(), checksum, ImportBatchStatus.CONFIRMED)
+      activate BR
+      BR --> S : boolean
+      deactivate BR
+      break Đã xác nhận cùng tệp cho bài đánh giá này
+        S --> C : AppException
+        C -> E : handleAppException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 409 · ErrorResponse
+      end
+    end
+    S -> Files : toCsvBytes(fileName, content)
+    activate Files
+      opt Tệp gốc là .xlsx
+        Files -> XL : toCsv(content)
+        activate XL
+        XL --> Files : byte[]
+        deactivate XL
+      end
+    Files --> S : byte[]
+    deactivate Files
+    S -> CSV : parse(csvBytes)
+    activate CSV
+      CSV -> EC : stripBom(headerLine)
+      activate EC
+      EC --> CSV : String
+      deactivate EC
+      CSV -> EC : detectDelimiter(headerLine)
+      activate EC
+      EC --> CSV : char
+      deactivate EC
+      CSV -> EC : splitLine(headerLine, delimiter)
+      activate EC
+      EC --> CSV : List<String>
+      deactivate EC
+      CSV -> CSV : requireDistinctHeaders(headers)
+      activate CSV
+      |||
+      deactivate CSV
+      break Tệp trống, tiêu đề không hợp lệ, cột trùng hoặc quá 5000 dòng
+        CSV --> S : AppException
+        S --> C : AppException
+        C -> E : handleAppException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 400 · ErrorResponse
+      end
+      loop Mỗi dòng không rỗng
+        CSV -> EC : splitLine(line, delimiter)
+        activate EC
+        EC --> CSV : List<String>
+        deactivate EC
+        CSV -> Row : new Row(lineNumber, cells)
+        activate Row
+        Row --> CSV : ScoreCsvParser.Row
+        deactivate Row
+      end
+      CSV -> Tbl : new Table(headers, rows)
+      activate Tbl
+      Tbl --> CSV : ScoreCsvParser.Table
+      deactivate Tbl
+    CSV --> S : ScoreCsvParser.Table
+    deactivate CSV
+    S -> Res : resolveMapping(requested, section.getId(), assessment, table)
+    activate Res
+      alt Có ánh xạ gửi kèm
+        Res -> Res : resolveRequested(requested, assessment)
+        activate Res
+          loop Mỗi cột
+            Res -> Res : findItem(assessment, dto.getItemId())
+            activate Res
+            Res --> Res : AssessmentItem
+            deactivate Res
+          end
+        Res --> Res : ImportColumnMapping
+        deactivate Res
+      else Không gửi ánh xạ điểm
+        Res -> Res : autoDetectMapping(assessment, table)
+        activate Res
+          Res -> Res : detectStudentColumn(table.headers())
+          activate Res
+          Res --> Res : String hoặc null
+          deactivate Res
+          opt Nhận ra cột sinh viên
+            Res -> Val : resolveCloCodeMap(items)
+            activate Val
+              opt Có ID CLO
+                Val -> CLR : findAllById(cloIds)
+                activate CLR
+                CLR --> Val : List<Clo>
+                deactivate CLR
+              end
+            Val --> Res : Map<String, String>
+            deactivate Val
+            loop Mỗi tiêu đề có thể là cột điểm
+              Res -> Res : isNonScoreColumn(header)
+              activate Res
+              Res --> Res : boolean
+              deactivate Res
+              opt Là cột điểm
+                Res -> Res : findMatchingTarget(header, targets, matchedTargets)
+                activate Res
+                Res --> Res : AutoDetectTarget hoặc null
+                deactivate Res
+
+              end
+            end
+
+          end
+        Res --> Res : Optional<ImportColumnMapping>
+        deactivate Res
+        opt Không tự nhận diện được
+          Res -> Res : previousMapping(sectionId, assessment.getId())
+          activate Res
+            Res -> BR : findFirstBySectionIdAndAssessmentIdAndColumnMappingNotNullOrderByCreatedAtDesc(sectionId, assessmentId)
+            activate BR
+            BR --> Res : Optional<ImportBatch>
+            deactivate BR
+          Res --> Res : Optional<ImportColumnMapping>
+          deactivate Res
+        end
+        break Không có ánh xạ
+          Res --> S : AppException
+          S --> C : AppException
+          C -> E : handleAppException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 400 · ErrorResponse
+        end
+      end
+      Res -> Tbl : indexOf(mapping.getStudentColumn())
+      activate Tbl
+      Tbl --> Res : int
+      deactivate Tbl
+      loop Mỗi cột điểm
+        Res -> Tbl : indexOf(entry.getColumn())
+        activate Tbl
+        Tbl --> Res : int
+        deactivate Tbl
+      end
+      break Tệp thiếu cột đã ánh xạ
+        Res --> S : AppException
+        S --> C : AppException
+        C -> E : handleAppException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 400 · ErrorResponse
+      end
+    Res --> S : ImportColumnMapping
+    deactivate Res
+    S -> Store : save(batchId, content, extension)
+    activate Store
+      Store -> Store : requireValidRef(fileRef)
+      activate Store
+      |||
+      deactivate Store
+    Store --> S : String
+    deactivate Store
+    S -> Res : cleanFileName(fileName)
+    activate Res
+    Res --> S : String
+    deactivate Res
+    S -> BR : save(batch)
+    activate BR
+    BR --> S : ImportBatch
+    deactivate BR
+    break Lưu bản ghi lô thất bại
+      S -> Store : delete(fileRef)
+      activate Store
+        Store -> Store : requireValidRef(fileRef)
+        activate Store
+        |||
+        deactivate Store
+      deactivate Store
+      S --> C : RuntimeException
+    end
+    S -> M : toResponse(saved)
+    activate M
+      M -> M : toDto(batch.getColumnMapping())
+      activate M
+
+      M --> M : ImportColumnMappingDto
+      deactivate M
+      M -> M : toStats(batch.getStats())
+      activate M
+
+      M --> M : ImportBatchResponse.Stats
+      deactivate M
+    M --> S : ImportBatchResponse
+    deactivate M
+  S --> C : ImportBatchResponse
+  deactivate S
+  C --> Client : HTTP 201 · ImportBatchResponse
+  activate Client
+  Client --> UI : IImportBatch
+  deactivate Client
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+group Xem trước cột tệp
+Client -> Client : previewFile(sectionId, assessmentId, file)
+activate Client
+Client --> Client : Observable<IImportFilePreview>
+deactivate Client
+Client ->> C : previewFile(sectionId, assessmentId, file)
+activate C
+note over Client, C : POST /api/v1/sections/{sectionId}/assessments/{assessmentId}/import-batches/preview
+opt Vai trò ADMIN hoặc LECTURER
+  C -> Auth : canManageImportBatch(principal, sectionId)
+  activate Auth
+    Auth -> T : canManageImportBatch(principal, sectionId)
+    activate T
+      opt Không phải ADMIN và có vai trò LECTURER
+        T -> XR : findById(sectionId)
+        activate XR
+        XR --> T : Optional<CourseSection>
+        deactivate XR
+        opt Tìm thấy lớp
+          T -> K : isAssignedLecturer(section, principal.getId())
+          activate K
+          K --> T : boolean
+          deactivate K
+        end
+      end
+    T --> Auth : boolean
+    deactivate T
+  Auth --> C : boolean
+  deactivate Auth
+end
+alt ADMIN hoặc giảng viên được phân công trên lớp
+  C -> S : previewFile(fileName, content)
+  activate S
+    S -> Res : previewFile(fileName, content)
+    activate Res
+      Res -> Files : toCsvBytes(fileName, content)
+      activate Files
+        opt Tệp gốc là .xlsx
+          Files -> XL : toCsv(content)
+          activate XL
+          XL --> Files : byte[]
+          deactivate XL
+        end
+      Files --> Res : byte[]
+      deactivate Files
+      Res -> CSV : parse(csvBytes)
+      activate CSV
+        CSV -> EC : stripBom(headerLine)
+        activate EC
+        EC --> CSV : String
+        deactivate EC
+        CSV -> EC : detectDelimiter(headerLine)
+        activate EC
+        EC --> CSV : char
+        deactivate EC
+        CSV -> EC : splitLine(headerLine, delimiter)
+        activate EC
+        EC --> CSV : List<String>
+        deactivate EC
+        CSV -> CSV : requireDistinctHeaders(headers)
+        activate CSV
+        |||
+        deactivate CSV
+        break Tệp trống, tiêu đề không hợp lệ, cột trùng hoặc quá 5000 dòng
+          CSV --> Res : AppException
+          Res --> S : AppException
+          S --> C : AppException
+          C -> E : handleAppException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 400 · ErrorResponse
+        end
+        loop Mỗi dòng không rỗng
+          CSV -> EC : splitLine(line, delimiter)
+          activate EC
+          EC --> CSV : List<String>
+          deactivate EC
+          CSV -> Row : new Row(lineNumber, cells)
+          activate Row
+          Row --> CSV : ScoreCsvParser.Row
+          deactivate Row
+        end
+        CSV -> Tbl : new Table(headers, rows)
+        activate Tbl
+        Tbl --> CSV : ScoreCsvParser.Table
+        deactivate Tbl
+      CSV --> Res : ScoreCsvParser.Table
+      deactivate CSV
+      Res -> Preview : new ImportFilePreviewResponse(headers, rowCount)
+      activate Preview
+      Preview --> Res : ImportFilePreviewResponse
+      deactivate Preview
+    Res --> S : ImportFilePreviewResponse
+    deactivate Res
+  S --> C : ImportFilePreviewResponse
+  deactivate S
+  C --> Client : HTTP 200 · ImportFilePreviewResponse
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

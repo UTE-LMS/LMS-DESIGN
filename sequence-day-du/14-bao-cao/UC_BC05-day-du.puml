@@ -1,0 +1,348 @@
+@startuml
+!pragma teoz true
+title UC_BC05 · Xuất dữ liệu phân tích · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "AnalyticsPageComponent" as UI
+participant "AnalyticsService" as Client
+control "AnalyticsController" as X
+control "GlobalExceptionHandler" as E
+control "ExcelExportSupport" as Excel
+participant "AnalyticsMetric" as Metrics
+control "AnalyticsServiceImpl" as AS
+control "MatrixExcelExporter" as MX
+control "MatrixCsvExporter" as MCsv
+participant "import-file.util.ts" as FilesUI
+control "AnalyticsScopeResolver" as Filter
+
+group Xuất dữ liệu phân tích
+alt Chọn XLSX
+  A -> UI : exportExcel()
+  activate UI
+    UI -> UI : runExport('xlsx')
+    activate UI
+      break Đang xuất, không có quyền hoặc chiều phân tích không được phép
+      end
+      UI -> UI : scopeValidationMessage()
+      activate UI
+      UI --> UI : string hoặc null
+      deactivate UI
+      break Thiếu điều kiện phạm vi
+      end
+      UI -> UI : buildQuery()
+      activate UI
+      UI --> UI : IAnalyticsQuery
+      deactivate UI
+      UI -> Client : exportExcel(query)
+      activate Client
+        Client -> Client : exportMatrix(query, 'xlsx')
+        activate Client
+          Client -> Client : toParams(exportQuery)
+          activate Client
+          Client --> Client : HttpParams
+          deactivate Client
+        Client --> Client : Observable<HttpResponse<Blob>>
+        deactivate Client
+      Client --> UI : Observable<HttpResponse<Blob>>
+      deactivate Client
+    deactivate UI
+  deactivate UI
+else Chọn CSV
+  A -> UI : exportCsv()
+  activate UI
+    UI -> UI : runExport('csv')
+    activate UI
+      break Đang xuất, không có quyền hoặc chiều phân tích không được phép
+      end
+      UI -> UI : scopeValidationMessage()
+      activate UI
+      UI --> UI : string hoặc null
+      deactivate UI
+      break Thiếu điều kiện phạm vi
+      end
+      UI -> UI : buildQuery()
+      activate UI
+      UI --> UI : IAnalyticsQuery
+      deactivate UI
+      UI -> Client : exportCsv(query)
+      activate Client
+        Client -> Client : exportMatrix(query, 'csv')
+        activate Client
+          Client -> Client : toParams(exportQuery)
+          activate Client
+          Client --> Client : HttpParams
+          deactivate Client
+        Client --> Client : Observable<HttpResponse<Blob>>
+        deactivate Client
+      Client --> UI : Observable<HttpResponse<Blob>>
+      deactivate Client
+    deactivate UI
+  deactivate UI
+end
+Client ->> X : exportAnalytics(request, format, metric, principal)
+activate X
+note over Client, X : GET /api/v1/reports/analytics/export
+break DTO thiếu dimension
+  X -> E : handleMethodArgumentNotValid(ex, request)
+  activate E
+  E --> X : ResponseEntity<ErrorResponse>
+  deactivate E
+  X --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+end
+X -> Excel : normalizeFormat(format)
+activate Excel
+  break Định dạng khác csv hoặc xlsx sau chuẩn hóa
+    Excel --> X : throw AppException
+    X -> E : handleAppException(ex, request)
+    activate E
+    E --> X : ResponseEntity<ErrorResponse>
+    deactivate E
+    X --> Client : HTTP 400 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+  end
+Excel --> X : String normalized
+deactivate Excel
+X -> Metrics : fromQueryValue(metric)
+activate Metrics
+  break metric không thuộc các giá trị hỗ trợ
+    Metrics --> X : throw AppException
+    X -> E : handleAppException(ex, request)
+    activate E
+    E --> X : ResponseEntity<ErrorResponse>
+    deactivate E
+    X --> Client : HTTP 400 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+  end
+Metrics --> X : AnalyticsMetric hoặc null
+deactivate Metrics
+alt xlsx
+  X -> AS : exportAnalyticsMatrixXlsx(request, principal, selectedMetric)
+  activate AS
+    AS -> AS : buildFilteredMatrix(request, principal)
+    activate AS
+      ref over AS, Filter : Dựng ma trận theo phạm vi, lượt đo và chiều phân tích
+      break Phạm vi bộ lọc hoặc lượt nguồn ngoài quyền
+        AS --> X : throw AccessDeniedException
+        X -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> X : ResponseEntity<ErrorResponse>
+        deactivate E
+        X --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+      break Lượt chỉ định không tồn tại hoặc chưa SUCCESS
+        AS --> X : throw BusinessRuleViolationException
+        X -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> X : ResponseEntity<ErrorResponse>
+        deactivate E
+        X --> Client : HTTP 422 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+      break Thiếu chiều hoặc tham số bắt buộc cho chiều được chọn
+        AS --> X : throw IllegalArgumentException
+        X -> E : handleIllegalArgument(ex, request)
+        activate E
+        E --> X : ResponseEntity<ErrorResponse>
+        deactivate E
+        X --> Client : HTTP 400 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+    AS --> AS : AnalyticsMatrixResponse
+    deactivate AS
+    opt selectedMetric == null
+      AS -> MX : exportToXlsx(matrix)
+      activate MX
+        MX -> MX : exportToXlsx(matrix, null)
+        activate MX
+          ref over AS, MX : Cùng luồng dựng workbook bên dưới
+        MX --> MX : byte[]
+        deactivate MX
+      MX --> AS : byte[]
+      deactivate MX
+    end
+    opt selectedMetric != null
+      AS -> MX : exportToXlsx(matrix, selectedMetric)
+      activate MX
+        MX -> Excel : createStyles(workbook)
+        activate Excel
+        Excel --> MX : WorkbookStyles
+        deactivate Excel
+        MX -> MX : buildMatrixSheet(matrixSheet, response, styles)
+        activate MX
+          MX -> MX : writeMatrixMetadata(matrixSheet, response, null, styles, colWidths, true)
+          activate MX
+          MX --> MX : int
+          deactivate MX
+          loop Mỗi dòng chuẩn và nhóm chỉ số
+            MX -> MX : createMetricRow(sheet, ..., rows, ...)
+            activate MX
+              MX -> Excel : writeTextCell(row, ..., styles, role, colWidths)
+              activate Excel
+                Excel -> Excel : sanitizeFormulaText(text)
+                activate Excel
+                Excel --> Excel : String
+                deactivate Excel
+              deactivate Excel
+            MX --> MX : Row
+            deactivate MX
+            loop Mỗi ô của cột
+              MX -> Excel : writeDoubleCell(row, col, value, styles, role, colWidths)
+              activate Excel
+              |||
+              deactivate Excel
+            end
+          end
+        MX --> MX : MatrixSheetLayout
+        deactivate MX
+        MX -> MX : buildDetailSheet(workbook, response, styles)
+        activate MX
+          loop Mỗi bản ghi chi tiết
+            MX -> Excel : writeTextCell(row, col, code, styles, TEXT, colWidths)
+            activate Excel
+              Excel -> Excel : sanitizeFormulaText(text)
+              activate Excel
+              Excel --> Excel : String
+              deactivate Excel
+            deactivate Excel
+            MX -> Excel : writeIntCell(row, col, count, styles, colWidths)
+            activate Excel
+            |||
+            deactivate Excel
+            MX -> Excel : writeDoubleCell(row, col, metric, styles, role, colWidths)
+            activate Excel
+            |||
+            deactivate Excel
+          end
+        deactivate MX
+        MX -> MX : buildChartSheet(workbook, matrixSheet, response, layout, selectedMetric, styles)
+        activate MX
+          MX -> MX : writeMatrixMetadata(chartSheet, response, selectedMetric, styles, colWidths, false)
+          activate MX
+          MX --> MX : int
+          deactivate MX
+          opt Có dữ liệu vẽ
+            loop Chỉ số được chọn hoặc ba chỉ số mặc định
+              MX -> MX : renderMetricChart(chart, matrixSheet, layout, matrixRows, seriesCount, metric)
+              activate MX
+                MX -> MX : configureSeriesDataLabels(ctBarSer)
+                activate MX
+                |||
+                deactivate MX
+              deactivate MX
+            end
+          end
+        deactivate MX
+        MX -> Excel : toBytes(workbook)
+        activate Excel
+        Excel --> MX : byte[]
+        deactivate Excel
+      MX --> AS : byte[]
+      deactivate MX
+    end
+  AS --> X : byte[]
+  deactivate AS
+else csv
+  X -> AS : exportAnalyticsMatrixCsv(request, principal)
+  activate AS
+    AS -> AS : buildFilteredMatrix(request, principal)
+    activate AS
+      ref over AS, Filter : Dựng ma trận theo phạm vi, lượt đo và chiều phân tích
+      break Phạm vi bộ lọc hoặc lượt nguồn ngoài quyền
+        AS --> X : throw AccessDeniedException
+        X -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> X : ResponseEntity<ErrorResponse>
+        deactivate E
+        X --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+      break Lượt chỉ định không tồn tại hoặc chưa SUCCESS
+        AS --> X : throw BusinessRuleViolationException
+        X -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> X : ResponseEntity<ErrorResponse>
+        deactivate E
+        X --> Client : HTTP 422 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+      break Thiếu chiều hoặc tham số bắt buộc cho chiều được chọn
+        AS --> X : throw IllegalArgumentException
+        X -> E : handleIllegalArgument(ex, request)
+        activate E
+        E --> X : ResponseEntity<ErrorResponse>
+        deactivate E
+        X --> Client : HTTP 400 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+    AS --> AS : AnalyticsMatrixResponse
+    deactivate AS
+    AS -> MCsv : exportToCsv(matrix)
+    activate MCsv
+      loop Các dòng ngữ cảnh
+        MCsv -> MCsv : escape(raw)
+        activate MCsv
+        MCsv --> MCsv : String
+        deactivate MCsv
+      end
+      alt Thiếu hàng, cột hoặc ma trận
+        MCsv -> MCsv : escape(message)
+        activate MCsv
+        MCsv --> MCsv : String
+        deactivate MCsv
+      else Có dữ liệu
+        loop Tiêu đề và mã cột
+          MCsv -> MCsv : escape(raw)
+          activate MCsv
+          MCsv --> MCsv : String
+          deactivate MCsv
+        end
+        loop Mỗi chuẩn và mỗi ô cột
+          MCsv -> MCsv : formatPercent(value)
+          activate MCsv
+          MCsv --> MCsv : String
+          deactivate MCsv
+          MCsv -> MCsv : formatNumber(value)
+          activate MCsv
+          MCsv --> MCsv : String
+          deactivate MCsv
+          MCsv -> MCsv : escape(raw)
+          activate MCsv
+          MCsv --> MCsv : String
+          deactivate MCsv
+        end
+        loop Mỗi dòng chi tiết chuẩn × cột
+          MCsv -> MCsv : formatDecimal(value)
+          activate MCsv
+          MCsv --> MCsv : String
+          deactivate MCsv
+          MCsv -> MCsv : escape(raw)
+          activate MCsv
+          MCsv --> MCsv : String
+          deactivate MCsv
+        end
+      end
+    MCsv --> AS : byte[]
+    deactivate MCsv
+  AS --> X : byte[]
+  deactivate AS
+end
+X --> Client : HTTP 200 · byte[] kèm Content-Disposition
+deactivate X
+Client --> UI : HttpResponse<Blob>
+activate UI
+opt Có response.body
+  UI -> FilesUI : fileNameFromDisposition(header, fallback)
+  activate FilesUI
+  FilesUI --> UI : string
+  deactivate FilesUI
+  UI -> FilesUI : saveBlobAs(blob, fileName)
+  activate FilesUI
+  |||
+  deactivate FilesUI
+end
+deactivate UI
+end
+
+@enduml

@@ -1,0 +1,33 @@
+@startuml
+left to right direction
+actor "Quản trị viên" as ADMIN
+actor "Trưởng khoa" as DEAN
+actor "Phó khoa" as VICE_DEAN
+actor "Giảng viên" as LECTURER
+
+package "Quản lý sinh viên" {
+  usecase "Quản lý sinh viên" as Base
+  usecase "Xem danh sách sinh viên" as SV01
+  usecase "Đổi trạng thái sinh viên" as SV02
+  usecase "Nhập danh sách sinh viên" as SV03
+  usecase "Nhập trạng thái sinh viên" as SV04
+  SV01 .up.> Base : <<extend>>
+  SV02 .up.> Base : <<extend>>
+  SV03 .up.> Base : <<extend>>
+  SV04 .up.> Base : <<extend>>
+}
+
+ADMIN -- SV01
+DEAN -- SV01
+VICE_DEAN -- SV01
+LECTURER -- SV01
+ADMIN -- SV02
+DEAN -- SV02
+VICE_DEAN -- SV02
+ADMIN -- SV03
+DEAN -- SV03
+VICE_DEAN -- SV03
+ADMIN -- SV04
+DEAN -- SV04
+VICE_DEAN -- SV04
+@enduml

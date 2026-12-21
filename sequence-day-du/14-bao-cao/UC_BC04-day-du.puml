@@ -1,0 +1,1527 @@
+@startuml
+!pragma teoz true
+title UC_BC04 · Phân tích đa chiều · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "AnalyticsPageComponent" as UI
+participant "AnalyticsService" as Client
+control "AnalyticsController" as X
+control "GlobalExceptionHandler" as E
+control "AnalyticsServiceImpl" as AS
+participant "PageableValidationUtils" as Val
+control "AnalyticsMatrixSupport" as Support
+entity "AnalyticsMatrixResponse" as Matrix
+participant "SectionService" as SecUI
+control "AnalyticsScopeResolver" as Filter
+control "ScopeAuthorizationServiceImpl" as Auth
+control "CatalogScopeChecker" as Cat
+participant "CourseRepository" as CR
+participant "CourseSectionRepository" as Sec
+control "TeachingScopeChecker" as Teach
+participant "ProgramVersionRepository" as PV
+participant "ProgramRepository" as P
+participant "CalculationRunRepository" as Run
+participant "ProgramCourseRepository" as PC
+control "CourseSectionsAnalyticsBuilder" as B1
+control "CourseLecturerAnalyticsBuilder" as B2
+control "TimeTermAnalyticsBuilder" as B3
+control "StudentAnalyticsBuilder" as B4
+participant "AggregateResultRepository" as AR
+entity "MatrixMetricCell" as MC
+participant "UserRepository" as Users
+control "AnalyticsQueryRequest" as Query
+participant "TermRepository" as Term
+participant "PloRepository" as Plo
+participant "PiRepository" as Pi
+participant "EnrollmentRepository" as Enroll
+participant "StudentResultRepository" as SR
+participant "StudentRepository" as Suc
+
+group Phân tích đa chiều
+A -> UI : analyze()
+activate UI
+break Đang tải, không có quyền hoặc chiều không được phép
+end
+UI -> UI : scopeValidationMessage()
+activate UI
+UI --> UI : string hoặc null
+deactivate UI
+break Chưa đủ điều kiện phạm vi
+end
+UI -> UI : buildQuery()
+activate UI
+UI --> UI : IAnalyticsQuery
+deactivate UI
+UI -> Client : getMatrix(query)
+activate Client
+  Client -> Client : toParams(query)
+  activate Client
+  Client --> Client : HttpParams
+  deactivate Client
+Client --> UI : Observable<IAnalyticsMatrix>
+deactivate Client
+deactivate UI
+Client ->> X : getAnalytics(request, principal)
+activate X
+note over Client, X : GET /api/v1/reports/analytics
+break DTO thiếu dimension
+  X -> E : handleMethodArgumentNotValid(ex, request)
+  activate E
+  E --> X : ResponseEntity<ErrorResponse>
+  deactivate E
+  X --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+end
+X -> AS : getAnalyticsMatrix(request, principal)
+activate AS
+  break request hoặc dimension bằng null
+    AS --> X : throw IllegalArgumentException
+    X -> E : handleIllegalArgument(ex, request)
+    activate E
+    E --> X : ResponseEntity<ErrorResponse>
+    deactivate E
+    X --> Client : HTTP 400 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+  end
+  opt STUDENT, COURSE_SECTIONS, COURSE_LECTURER hoặc TIME_TERM có page/size
+    AS -> Val : validate(effectivePage, effectiveSize)
+    activate Val
+    |||
+    deactivate Val
+  end
+  AS -> AS : buildFilteredMatrix(request, principal)
+  activate AS
+    ref over AS, Filter : Dựng ma trận theo phạm vi, lượt đo và chiều phân tích
+    break Phạm vi bộ lọc hoặc lượt nguồn ngoài quyền
+      AS --> X : throw AccessDeniedException
+      X -> E : handleAccessDeniedException(ex, request)
+      activate E
+      E --> X : ResponseEntity<ErrorResponse>
+      deactivate E
+      X --> Client : HTTP 403 · ErrorResponse
+      Client --> UI : HttpErrorResponse
+    end
+    break Lượt chỉ định không tồn tại hoặc chưa SUCCESS
+      AS --> X : throw BusinessRuleViolationException
+      X -> E : handleBusinessRuleViolation(ex, request)
+      activate E
+      E --> X : ResponseEntity<ErrorResponse>
+      deactivate E
+      X --> Client : HTTP 422 · ErrorResponse
+      Client --> UI : HttpErrorResponse
+    end
+    break Thiếu chiều hoặc tham số bắt buộc cho chiều được chọn
+      AS --> X : throw IllegalArgumentException
+      X -> E : handleIllegalArgument(ex, request)
+      activate E
+      E --> X : ResponseEntity<ErrorResponse>
+      deactivate E
+      X --> Client : HTTP 400 · ErrorResponse
+      Client --> UI : HttpErrorResponse
+    end
+  AS --> AS : AnalyticsMatrixResponse
+  deactivate AS
+  opt Yêu cầu phân trang cột
+    AS -> Support : paginateColumns(filtered, effectivePage, effectiveSize)
+    activate Support
+      Support -> Matrix : setColumns(pagedColumns)
+      activate Matrix
+      |||
+      deactivate Matrix
+      Support -> Matrix : setMatrix(pagedMatrix)
+      activate Matrix
+      |||
+      deactivate Matrix
+      Support -> Matrix : setPage(page)
+      activate Matrix
+      |||
+      deactivate Matrix
+      Support -> Matrix : setSize(size)
+      activate Matrix
+      |||
+      deactivate Matrix
+      Support -> Matrix : setTotalElements(totalElements)
+      activate Matrix
+      |||
+      deactivate Matrix
+      Support -> Matrix : setTotalPages(totalPages)
+      activate Matrix
+      |||
+      deactivate Matrix
+      Support -> Matrix : setLast(last)
+      activate Matrix
+      |||
+      deactivate Matrix
+    Support --> AS : AnalyticsMatrixResponse
+    deactivate Support
+  end
+AS --> X : AnalyticsMatrixResponse
+deactivate AS
+X --> Client : HTTP 200 · AnalyticsMatrixResponse
+deactivate X
+Client --> UI : IAnalyticsMatrix
+activate UI
+opt COURSE_LECTURER có cột thiếu tên và có quyền tải danh sách
+  UI -> UI : ensureLecturersLoaded()
+  activate UI
+    opt Chưa nạp danh mục và không có yêu cầu đang chạy
+    alt Quản lý giới hạn theo khoa
+      UI -> SecUI : getLecturers(scopedFacultyId)
+      activate SecUI
+      SecUI --> UI : Observable<IUser[]>
+      deactivate SecUI
+    else Phạm vi toàn hệ thống
+      UI -> SecUI : getLecturers()
+      activate SecUI
+      SecUI --> UI : Observable<IUser[]>
+      deactivate SecUI
+    end
+    ref over UI, SecUI : Tra cứu danh sách giảng viên đang hoạt động
+    SecUI --> UI : IUser[] hoặc null
+  end
+  deactivate UI
+end
+deactivate UI
+end
+
+group Dựng ma trận theo phạm vi, lượt đo và chiều phân tích · Xử lý nội bộ phía máy chủ
+activate AS
+AS -> Filter : verifyScope(request, principal)
+activate Filter
+  Filter -> Filter : resolveRoleFlags(principal)
+  activate Filter
+    break principal == null
+      Filter --> AS : throw AccessDeniedException
+    end
+  Filter --> Filter : RoleFlags
+  deactivate Filter
+  opt Không có quyền đọc toàn cục
+    break Quản lý khoa thiếu cả phiên bản và học phần
+      Filter --> AS : throw AccessDeniedException
+    end
+    opt Giảng viên không quản lý khoa
+      break TIME_TERM, COURSE_LECTURER hoặc STUDENT thiếu cả học phần và lớp
+        Filter --> AS : throw AccessDeniedException
+      end
+      opt COURSE_LECTURER hoặc STUDENT có courseId
+        Filter -> Filter : isLecturerTaughtCourse(principal, courseId)
+        activate Filter
+          Filter -> Auth : canAccessCourse(principal, courseId, READ)
+          activate Auth
+            Auth -> Cat : canAccessCourse(principal, courseId, READ)
+            activate Cat
+              opt Không có quyền toàn cục, đối số và role hợp lệ
+                Cat -> CR : findById(courseId)
+                activate CR
+                CR --> Cat : Optional<Course>
+                deactivate CR
+              end
+            Cat --> Auth : boolean
+            deactivate Cat
+          Auth --> Filter : boolean
+          deactivate Auth
+          opt Kiểm tra học phần trả false
+            Filter -> Sec : findByCourseId(courseId)
+            activate Sec
+            Sec --> Filter : List<CourseSection>
+            deactivate Sec
+            loop Từng lớp tới lần đầu đọc được
+              Filter -> Auth : canAccessLoadedSection(principal, section, READ)
+              activate Auth
+                Auth -> Teach : canAccessLoadedSection(principal, section, READ)
+                activate Teach
+                  loop Các role, nếu lớp chưa cho đọc do được phân công
+                    Teach -> Teach : checkRoleForSection(role, principal, section)
+                    activate Teach
+                      opt DEAN/VICE_DEAN và lớp có courseId
+                        Teach -> CR : findById(section.getCourseId())
+                        activate CR
+                        CR --> Teach : Optional<Course>
+                        deactivate CR
+                      end
+                    Teach --> Teach : boolean
+                    deactivate Teach
+                  end
+                Teach --> Auth : boolean
+                deactivate Teach
+              Auth --> Filter : boolean
+              deactivate Auth
+            end
+          end
+        Filter --> Filter : boolean
+        deactivate Filter
+      end
+      break Học phần không được đọc hoặc COURSE_LECTURER chỉ định người khác
+        Filter --> AS : throw AccessDeniedException
+      end
+    end
+    loop Mỗi sectionId chỉ định
+      Filter -> Auth : canAccessSection(principal, sectionId, READ)
+      activate Auth
+        Auth -> Teach : canAccessSection(principal, sectionId, READ)
+        activate Teach
+          opt principal, role, sectionId và accessType hợp lệ
+            Teach -> Sec : findById(sectionId)
+            activate Sec
+            Sec --> Teach : Optional<CourseSection>
+            deactivate Sec
+          end
+          opt Tìm thấy lớp
+            Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+            activate Teach
+              loop Từng role tới khi có quyền
+                Teach -> Teach : checkRoleForSection(role, principal, section)
+                activate Teach
+                  opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                    Teach -> CR : findById(section.getCourseId())
+                    activate CR
+                    CR --> Teach : Optional<Course>
+                    deactivate CR
+                  end
+                Teach --> Teach : boolean
+                deactivate Teach
+              end
+            Teach --> Teach : boolean
+            deactivate Teach
+          end
+        Teach --> Auth : boolean
+        deactivate Teach
+      Auth --> Filter : boolean
+      deactivate Auth
+      break Lớp ngoài quyền đọc
+        Filter --> AS : throw AccessDeniedException
+      end
+    end
+    opt Có courseId
+      Filter -> Auth : canAccessCourse(principal, courseId, READ)
+      activate Auth
+        Auth -> Cat : canAccessCourse(principal, courseId, READ)
+        activate Cat
+          opt Không có quyền toàn cục, đối số và role hợp lệ
+            Cat -> CR : findById(courseId)
+            activate CR
+            CR --> Cat : Optional<Course>
+            deactivate CR
+          end
+        Cat --> Auth : boolean
+        deactivate Cat
+      Auth --> Filter : boolean
+      deactivate Auth
+      opt Quyền đọc học phần ban đầu trả false
+        Filter -> Filter : isLecturerTaughtCourse(principal, courseId)
+        activate Filter
+          Filter -> Auth : canAccessCourse(principal, courseId, READ)
+          activate Auth
+            Auth -> Cat : canAccessCourse(principal, courseId, READ)
+            activate Cat
+              opt Không có quyền toàn cục, đối số và role hợp lệ
+                Cat -> CR : findById(courseId)
+                activate CR
+                CR --> Cat : Optional<Course>
+                deactivate CR
+              end
+            Cat --> Auth : boolean
+            deactivate Cat
+          Auth --> Filter : boolean
+          deactivate Auth
+          opt Kiểm tra học phần trả false
+            Filter -> Sec : findByCourseId(courseId)
+            activate Sec
+            Sec --> Filter : List<CourseSection>
+            deactivate Sec
+            loop Từng lớp tới lần đầu đọc được
+              Filter -> Auth : canAccessLoadedSection(principal, section, READ)
+              activate Auth
+                Auth -> Teach : canAccessLoadedSection(principal, section, READ)
+                activate Teach
+                  loop Các role, nếu lớp chưa cho đọc do được phân công
+                    Teach -> Teach : checkRoleForSection(role, principal, section)
+                    activate Teach
+                      opt DEAN/VICE_DEAN và lớp có courseId
+                        Teach -> CR : findById(section.getCourseId())
+                        activate CR
+                        CR --> Teach : Optional<Course>
+                        deactivate CR
+                      end
+                    Teach --> Teach : boolean
+                    deactivate Teach
+                  end
+                Teach --> Auth : boolean
+                deactivate Teach
+              Auth --> Filter : boolean
+              deactivate Auth
+            end
+          end
+        Filter --> Filter : boolean
+        deactivate Filter
+      end
+      break Không có quyền đọc học phần
+        Filter --> AS : throw AccessDeniedException
+      end
+    end
+    opt Có programVersionId
+      Filter -> Auth : canAccessProgramVersion(principal, programVersionId, READ)
+      activate Auth
+        Auth -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+        activate Cat
+          opt Các đối số hợp lệ
+            Cat -> PV : findById(programVersionId)
+            activate PV
+            PV --> Cat : Optional<ProgramVersion>
+            deactivate PV
+          end
+          opt Tìm thấy phiên bản
+            Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+            activate Cat
+              loop Từng role tới khi có quyền
+                Cat -> Cat : checkProgramRole(role, principal, programId)
+                activate Cat
+                  opt DEAN/VICE_DEAN có facultyId
+                    Cat -> P : findById(programId)
+                    activate P
+                    P --> Cat : Optional<Program>
+                    deactivate P
+                  end
+                Cat --> Cat : boolean
+                deactivate Cat
+              end
+            Cat --> Cat : boolean
+            deactivate Cat
+          end
+        Cat --> Auth : boolean
+        deactivate Cat
+      Auth --> Filter : boolean
+      deactivate Auth
+      break Phiên bản ngoài quyền đọc
+        Filter --> AS : throw AccessDeniedException
+      end
+    end
+  end
+deactivate Filter
+AS -> Filter : resolveCalculationRun(request, principal)
+activate Filter
+  alt Có runId
+    Filter -> Run : findById(request.getRunId())
+    activate Run
+    Run --> Filter : Optional<CalculationRun>
+    deactivate Run
+    break Thiếu lượt hoặc lượt chưa SUCCESS
+      Filter --> AS : throw BusinessRuleViolationException
+    end
+    Filter -> Filter : validateRunAuthorization(run, principal, request)
+    activate Filter
+      Filter -> Filter : resolveRoleFlags(principal)
+      activate Filter
+      Filter --> Filter : RoleFlags
+      deactivate Filter
+      alt Quản lý khoa
+        opt Lượt có programVersionId
+          Filter -> Auth : canAccessProgramVersion(principal, programVersionId, READ)
+          activate Auth
+            Auth -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+            activate Cat
+              opt Các đối số hợp lệ
+                Cat -> PV : findById(programVersionId)
+                activate PV
+                PV --> Cat : Optional<ProgramVersion>
+                deactivate PV
+              end
+              opt Tìm thấy phiên bản
+                Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+                activate Cat
+                  loop Từng role tới khi có quyền
+                    Cat -> Cat : checkProgramRole(role, principal, programId)
+                    activate Cat
+                      opt DEAN/VICE_DEAN có facultyId
+                        Cat -> P : findById(programId)
+                        activate P
+                        P --> Cat : Optional<Program>
+                        deactivate P
+                      end
+                    Cat --> Cat : boolean
+                    deactivate Cat
+                  end
+                Cat --> Cat : boolean
+                deactivate Cat
+              end
+            Cat --> Auth : boolean
+            deactivate Cat
+          Auth --> Filter : boolean
+          deactivate Auth
+        end
+        opt Chưa được phép theo phiên bản và lượt có courseIds
+          loop Từng học phần tới khi có quyền
+            Filter -> Auth : canAccessCourse(principal, courseId, READ)
+            activate Auth
+              Auth -> Cat : canAccessCourse(principal, courseId, READ)
+              activate Cat
+                opt Không có quyền toàn cục, đối số và role hợp lệ
+                  Cat -> CR : findById(courseId)
+                  activate CR
+                  CR --> Cat : Optional<Course>
+                  deactivate CR
+                end
+              Cat --> Auth : boolean
+              deactivate Cat
+            Auth --> Filter : boolean
+            deactivate Auth
+          end
+        end
+        break Không có quyền qua phiên bản hay học phần của lượt
+          Filter --> AS : throw AccessDeniedException
+        end
+      else Giảng viên không quản lý khoa
+        opt Lượt có sectionIds
+          loop Từng lớp tới khi có quyền
+            Filter -> Auth : canAccessSection(principal, sectionId, READ)
+            activate Auth
+              Auth -> Teach : canAccessSection(principal, sectionId, READ)
+              activate Teach
+                opt principal, role, sectionId và accessType hợp lệ
+                  Teach -> Sec : findById(sectionId)
+                  activate Sec
+                  Sec --> Teach : Optional<CourseSection>
+                  deactivate Sec
+                end
+                opt Tìm thấy lớp
+                  Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                  activate Teach
+                    loop Từng role tới khi có quyền
+                      Teach -> Teach : checkRoleForSection(role, principal, section)
+                      activate Teach
+                        opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                          Teach -> CR : findById(section.getCourseId())
+                          activate CR
+                          CR --> Teach : Optional<Course>
+                          deactivate CR
+                        end
+                      Teach --> Teach : boolean
+                      deactivate Teach
+                    end
+                  Teach --> Teach : boolean
+                  deactivate Teach
+                end
+              Teach --> Auth : boolean
+              deactivate Teach
+            Auth --> Filter : boolean
+            deactivate Auth
+          end
+        end
+        opt Chưa được phép và lượt có courseIds
+          loop Từng học phần tới khi có quyền
+            Filter -> Filter : isLecturerTaughtCourse(principal, courseId)
+            activate Filter
+              Filter -> Auth : canAccessCourse(principal, courseId, READ)
+              activate Auth
+                Auth -> Cat : canAccessCourse(principal, courseId, READ)
+                activate Cat
+                  opt Không có quyền toàn cục, đối số và role hợp lệ
+                    Cat -> CR : findById(courseId)
+                    activate CR
+                    CR --> Cat : Optional<Course>
+                    deactivate CR
+                  end
+                Cat --> Auth : boolean
+                deactivate Cat
+              Auth --> Filter : boolean
+              deactivate Auth
+              opt Kiểm tra học phần trả false
+                Filter -> Sec : findByCourseId(courseId)
+                activate Sec
+                Sec --> Filter : List<CourseSection>
+                deactivate Sec
+                loop Từng lớp tới lần đầu đọc được
+                  Filter -> Auth : canAccessLoadedSection(principal, section, READ)
+                  activate Auth
+                    Auth -> Teach : canAccessLoadedSection(principal, section, READ)
+                    activate Teach
+                      loop Các role, nếu lớp chưa cho đọc do được phân công
+                        Teach -> Teach : checkRoleForSection(role, principal, section)
+                        activate Teach
+                          opt DEAN/VICE_DEAN và lớp có courseId
+                            Teach -> CR : findById(section.getCourseId())
+                            activate CR
+                            CR --> Teach : Optional<Course>
+                            deactivate CR
+                          end
+                        Teach --> Teach : boolean
+                        deactivate Teach
+                      end
+                    Teach --> Auth : boolean
+                    deactivate Teach
+                  Auth --> Filter : boolean
+                  deactivate Auth
+                end
+              end
+            Filter --> Filter : boolean
+            deactivate Filter
+          end
+        end
+        opt Chưa có quyền nhưng lượt có phiên bản
+          opt Thiếu courseId và có sectionIds được yêu cầu
+            Filter -> Sec : findById(request.getSectionIds()[0])
+            activate Sec
+            Sec --> Filter : Optional<CourseSection>
+            deactivate Sec
+          end
+          opt Xác định được courseId
+            Filter -> Filter : isLecturerTaughtCourse(principal, courseId)
+            activate Filter
+              Filter -> Auth : canAccessCourse(principal, courseId, READ)
+              activate Auth
+                Auth -> Cat : canAccessCourse(principal, courseId, READ)
+                activate Cat
+                  opt Không có quyền toàn cục, đối số và role hợp lệ
+                    Cat -> CR : findById(courseId)
+                    activate CR
+                    CR --> Cat : Optional<Course>
+                    deactivate CR
+                  end
+                Cat --> Auth : boolean
+                deactivate Cat
+              Auth --> Filter : boolean
+              deactivate Auth
+              opt Kiểm tra học phần trả false
+                Filter -> Sec : findByCourseId(courseId)
+                activate Sec
+                Sec --> Filter : List<CourseSection>
+                deactivate Sec
+                loop Từng lớp tới lần đầu đọc được
+                  Filter -> Auth : canAccessLoadedSection(principal, section, READ)
+                  activate Auth
+                    Auth -> Teach : canAccessLoadedSection(principal, section, READ)
+                    activate Teach
+                      loop Các role, nếu lớp chưa cho đọc do được phân công
+                        Teach -> Teach : checkRoleForSection(role, principal, section)
+                        activate Teach
+                          opt DEAN/VICE_DEAN và lớp có courseId
+                            Teach -> CR : findById(section.getCourseId())
+                            activate CR
+                            CR --> Teach : Optional<Course>
+                            deactivate CR
+                          end
+                        Teach --> Teach : boolean
+                        deactivate Teach
+                      end
+                    Teach --> Auth : boolean
+                    deactivate Teach
+                  Auth --> Filter : boolean
+                  deactivate Auth
+                end
+              end
+            Filter --> Filter : boolean
+            deactivate Filter
+            opt Học phần đọc được
+              Filter -> PC : existsByProgramVersionIdAndCourseId(run.getProgramVersionId(), courseId)
+              activate PC
+              PC --> Filter : boolean
+              deactivate PC
+            end
+          end
+        end
+        break Không có quyền qua lớp, học phần hoặc học phần trong phiên bản
+          Filter --> AS : throw AccessDeniedException
+        end
+      end
+    deactivate Filter
+  else Không chỉ định runId
+    opt Có programVersionId
+      Filter -> Run : findByProgramVersionIdOrderByStartedAtDesc(programVersionId)
+      activate Run
+      Run --> Filter : List<CalculationRun>
+      deactivate Run
+      loop Mỗi lượt SUCCESS của phiên bản
+        Filter -> Auth : canAccessCalculationRun(principal, run)
+        activate Auth
+          Auth -> Teach : canAccessCalculationRun(principal, run)
+          activate Teach
+            loop Từng role tới khi có quyền
+              Teach -> Teach : checkRoleForCalculationRun(role, principal, run)
+              activate Teach
+                alt ADMIN
+                else DEAN/VICE_DEAN có facultyId
+                  opt Lượt có programVersionId
+                    Teach -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+                    activate Cat
+                      opt Các đối số hợp lệ
+                        Cat -> PV : findById(programVersionId)
+                        activate PV
+                        PV --> Cat : Optional<ProgramVersion>
+                        deactivate PV
+                      end
+                      opt Tìm thấy phiên bản
+                        Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+                        activate Cat
+                          loop Từng role tới khi có quyền
+                            Cat -> Cat : checkProgramRole(role, principal, programId)
+                            activate Cat
+                              opt DEAN/VICE_DEAN có facultyId
+                                Cat -> P : findById(programId)
+                                activate P
+                                P --> Cat : Optional<Program>
+                                deactivate P
+                              end
+                            Cat --> Cat : boolean
+                            deactivate Cat
+                          end
+                        Cat --> Cat : boolean
+                        deactivate Cat
+                      end
+                    Cat --> Teach : boolean
+                    deactivate Cat
+                  end
+                  opt Chưa có quyền qua phiên bản và có sectionIds
+                    loop Từng lớp tới khi có quyền
+                      Teach -> Teach : canAccessSection(principal, sId, READ)
+                      activate Teach
+                        Teach -> Sec : findById(sId)
+                        activate Sec
+                        Sec --> Teach : Optional<CourseSection>
+                        deactivate Sec
+                        opt Tìm thấy lớp
+                          Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                          activate Teach
+                            loop Từng role tới khi có quyền
+                              Teach -> Teach : checkRoleForSection(role, principal, section)
+                              activate Teach
+                                opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                                  Teach -> CR : findById(section.getCourseId())
+                                  activate CR
+                                  CR --> Teach : Optional<Course>
+                                  deactivate CR
+                                end
+                              Teach --> Teach : boolean
+                              deactivate Teach
+                            end
+                          Teach --> Teach : boolean
+                          deactivate Teach
+                        end
+                      Teach --> Teach : boolean
+                      deactivate Teach
+                    end
+                  end
+                  opt Chưa có quyền qua lớp và có courseIds
+                    Teach -> Cat : canAccessCourse(principal, cId, READ)
+                    activate Cat
+                      Cat -> CR : findById(courseId)
+                      activate CR
+                      CR --> Cat : Optional<Course>
+                      deactivate CR
+                    Cat --> Teach : boolean
+                    deactivate Cat
+                  end
+                else LECTURER và lượt SECTION có sectionIds
+                  loop Từng lớp tới khi có quyền
+                    Teach -> Teach : canAccessSection(principal, sId, READ)
+                    activate Teach
+                      Teach -> Sec : findById(sId)
+                      activate Sec
+                      Sec --> Teach : Optional<CourseSection>
+                      deactivate Sec
+                      opt Tìm thấy lớp
+                        Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                        activate Teach
+                          loop Từng role tới khi có quyền
+                            Teach -> Teach : checkRoleForSection(role, principal, section)
+                            activate Teach
+                              opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                                Teach -> CR : findById(section.getCourseId())
+                                activate CR
+                                CR --> Teach : Optional<Course>
+                                deactivate CR
+                              end
+                            Teach --> Teach : boolean
+                            deactivate Teach
+                          end
+                        Teach --> Teach : boolean
+                        deactivate Teach
+                      end
+                    Teach --> Teach : boolean
+                    deactivate Teach
+                  end
+                end
+              Teach --> Teach : boolean
+              deactivate Teach
+            end
+          Teach --> Auth : boolean
+          deactivate Teach
+        Auth --> Filter : boolean
+        deactivate Auth
+      end
+    end
+    opt Chưa có lượt SUCCESS đọc được của phiên bản
+      Filter -> Run : findAllByOrderByStartedAtDesc()
+      activate Run
+      Run --> Filter : List<CalculationRun>
+      deactivate Run
+      loop Từng lượt SUCCESS tới lần đầu có quyền
+        Filter -> Auth : canAccessCalculationRun(principal, run)
+        activate Auth
+          Auth -> Teach : canAccessCalculationRun(principal, run)
+          activate Teach
+            loop Từng role tới khi có quyền
+              Teach -> Teach : checkRoleForCalculationRun(role, principal, run)
+              activate Teach
+                alt ADMIN
+                else DEAN/VICE_DEAN có facultyId
+                  opt Lượt có programVersionId
+                    Teach -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+                    activate Cat
+                      opt Các đối số hợp lệ
+                        Cat -> PV : findById(programVersionId)
+                        activate PV
+                        PV --> Cat : Optional<ProgramVersion>
+                        deactivate PV
+                      end
+                      opt Tìm thấy phiên bản
+                        Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+                        activate Cat
+                          loop Từng role tới khi có quyền
+                            Cat -> Cat : checkProgramRole(role, principal, programId)
+                            activate Cat
+                              opt DEAN/VICE_DEAN có facultyId
+                                Cat -> P : findById(programId)
+                                activate P
+                                P --> Cat : Optional<Program>
+                                deactivate P
+                              end
+                            Cat --> Cat : boolean
+                            deactivate Cat
+                          end
+                        Cat --> Cat : boolean
+                        deactivate Cat
+                      end
+                    Cat --> Teach : boolean
+                    deactivate Cat
+                  end
+                  opt Chưa có quyền qua phiên bản và có sectionIds
+                    loop Từng lớp tới khi có quyền
+                      Teach -> Teach : canAccessSection(principal, sId, READ)
+                      activate Teach
+                        Teach -> Sec : findById(sId)
+                        activate Sec
+                        Sec --> Teach : Optional<CourseSection>
+                        deactivate Sec
+                        opt Tìm thấy lớp
+                          Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                          activate Teach
+                            loop Từng role tới khi có quyền
+                              Teach -> Teach : checkRoleForSection(role, principal, section)
+                              activate Teach
+                                opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                                  Teach -> CR : findById(section.getCourseId())
+                                  activate CR
+                                  CR --> Teach : Optional<Course>
+                                  deactivate CR
+                                end
+                              Teach --> Teach : boolean
+                              deactivate Teach
+                            end
+                          Teach --> Teach : boolean
+                          deactivate Teach
+                        end
+                      Teach --> Teach : boolean
+                      deactivate Teach
+                    end
+                  end
+                  opt Chưa có quyền qua lớp và có courseIds
+                    Teach -> Cat : canAccessCourse(principal, cId, READ)
+                    activate Cat
+                      Cat -> CR : findById(courseId)
+                      activate CR
+                      CR --> Cat : Optional<Course>
+                      deactivate CR
+                    Cat --> Teach : boolean
+                    deactivate Cat
+                  end
+                else LECTURER và lượt SECTION có sectionIds
+                  loop Từng lớp tới khi có quyền
+                    Teach -> Teach : canAccessSection(principal, sId, READ)
+                    activate Teach
+                      Teach -> Sec : findById(sId)
+                      activate Sec
+                      Sec --> Teach : Optional<CourseSection>
+                      deactivate Sec
+                      opt Tìm thấy lớp
+                        Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                        activate Teach
+                          loop Từng role tới khi có quyền
+                            Teach -> Teach : checkRoleForSection(role, principal, section)
+                            activate Teach
+                              opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                                Teach -> CR : findById(section.getCourseId())
+                                activate CR
+                                CR --> Teach : Optional<Course>
+                                deactivate CR
+                              end
+                            Teach --> Teach : boolean
+                            deactivate Teach
+                          end
+                        Teach --> Teach : boolean
+                        deactivate Teach
+                      end
+                    Teach --> Teach : boolean
+                    deactivate Teach
+                  end
+                end
+              Teach --> Teach : boolean
+              deactivate Teach
+            end
+          Teach --> Auth : boolean
+          deactivate Teach
+        Auth --> Filter : boolean
+        deactivate Auth
+      end
+    end
+  end
+Filter --> AS : CalculationRun hoặc null
+deactivate Filter
+loop Từng bộ dựng tới khi chiều khớp
+  alt CourseSectionsAnalyticsBuilder
+    AS -> B1 : dimension()
+    activate B1
+    B1 --> AS : COURSE_SECTIONS
+    deactivate B1
+  else CourseLecturerAnalyticsBuilder
+    AS -> B2 : dimension()
+    activate B2
+    B2 --> AS : COURSE_LECTURER
+    deactivate B2
+  else TimeTermAnalyticsBuilder
+    AS -> B3 : dimension()
+    activate B3
+    B3 --> AS : TIME_TERM
+    deactivate B3
+  else StudentAnalyticsBuilder
+    AS -> B4 : dimension()
+    activate B4
+    B4 --> AS : STUDENT
+    deactivate B4
+  end
+end
+alt COURSE_SECTIONS
+  AS -> B1 : build(request, targetRun, principal)
+  activate B1
+    ref over AS, B1 : CLO × lớp học phần
+  B1 --> AS : AnalyticsMatrixResponse
+  deactivate B1
+else COURSE_LECTURER
+  AS -> B2 : build(request, targetRun, principal)
+  activate B2
+    ref over AS, B2 : CLO × giảng viên
+  B2 --> AS : AnalyticsMatrixResponse
+  deactivate B2
+else TIME_TERM
+  AS -> B3 : build(request, targetRun, principal)
+  activate B3
+    ref over AS, B3 : Chuẩn đầu ra × học kỳ
+  B3 --> AS : AnalyticsMatrixResponse
+  deactivate B3
+else STUDENT
+  AS -> B4 : build(request, targetRun, principal)
+  activate B4
+    ref over AS, B4 : Chuẩn đầu ra × sinh viên
+  B4 --> AS : AnalyticsMatrixResponse
+  deactivate B4
+end
+AS -> AS : applyResultFilters(response, request)
+activate AS
+  AS -> Support : applyResultFilters(response, request)
+  activate Support
+    opt Có subjectIds hoặc passed
+      loop Mỗi dòng đúng ID hoặc mã chuẩn, khi có passed
+        Support -> Support : rowHasMatch(matrix, i, passed)
+        activate Support
+          loop Mỗi ô đến khi khớp
+            Support -> Support : cellMatchesPassed(cell, passed)
+            activate Support
+            Support --> Support : boolean
+            deactivate Support
+          end
+        Support --> Support : boolean
+        deactivate Support
+      end
+      loop Mỗi cột, khi có passed
+        Support -> Support : cellAt(matrix, i, c)
+        activate Support
+        Support --> Support : MatrixMetricCell hoặc null
+        deactivate Support
+        Support -> Support : cellMatchesPassed(cell, passed)
+        activate Support
+        Support --> Support : boolean
+        deactivate Support
+      end
+      loop Mỗi giao điểm của các dòng và cột giữ lại
+        Support -> Support : cellAt(matrix, i, col)
+        activate Support
+        Support --> Support : MatrixMetricCell hoặc null
+        deactivate Support
+      end
+      Support -> Matrix : setRows(...)
+      activate Matrix
+      |||
+      deactivate Matrix
+      Support -> Matrix : setColumns(...)
+      activate Matrix
+      |||
+      deactivate Matrix
+      Support -> Matrix : setMatrix(newMatrix)
+      activate Matrix
+      |||
+      deactivate Matrix
+    end
+  Support --> AS : AnalyticsMatrixResponse
+  deactivate Support
+AS --> AS : AnalyticsMatrixResponse
+deactivate AS
+deactivate AS
+end
+
+group CLO × lớp học phần · Xử lý nội bộ phía máy chủ
+AS -> B1 : build(request, run, principal)
+activate B1
+  B1 -> Support : resolveCourseId(request)
+  activate Support
+    opt Không truyền courseId, có sectionIds
+      Support -> Sec : findById(request.getSectionIds()[0])
+      activate Sec
+      Sec --> Support : Optional<CourseSection>
+      deactivate Sec
+    end
+  Support --> B1 : String courseId hoặc null
+  deactivate Support
+  break Không xác định được học phần
+    B1 --> AS : throw IllegalArgumentException
+  end
+  alt Có sectionIds
+    B1 -> Sec : findAllById(request.getSectionIds())
+    activate Sec
+    Sec --> B1 : List<CourseSection>
+    deactivate Sec
+  else Có courseId
+    B1 -> Sec : findByCourseId(courseId)
+    activate Sec
+    Sec --> B1 : List<CourseSection>
+    deactivate Sec
+  end
+  loop Mỗi lớp ứng viên
+    B1 -> Auth : canAccessLoadedSection(principal, section, READ)
+    activate Auth
+      Auth -> Teach : canAccessLoadedSection(principal, section, READ)
+      activate Teach
+        loop Các role, nếu lớp chưa cho đọc do được phân công
+          Teach -> Teach : checkRoleForSection(role, principal, section)
+          activate Teach
+            opt DEAN/VICE_DEAN và lớp có courseId
+              Teach -> CR : findById(section.getCourseId())
+              activate CR
+              CR --> Teach : Optional<Course>
+              deactivate CR
+            end
+          Teach --> Teach : boolean
+          deactivate Teach
+        end
+      Teach --> Auth : boolean
+      deactivate Teach
+    Auth --> B1 : boolean
+    deactivate Auth
+  end
+  break Đã chỉ định sectionIds nhưng không có lớp được đọc
+    B1 --> AS : throw AccessDeniedException
+  end
+  B1 -> Support : toSectionHeaders(sections)
+  activate Support
+
+  Support --> B1 : List<MatrixHeader>
+  deactivate Support
+  B1 -> Support : findClosForCourse(courseId)
+  activate Support
+  Support --> B1 : List<Clo>
+  deactivate Support
+  B1 -> Support : toCloHeaders(clos)
+  activate Support
+
+  Support --> B1 : List<MatrixHeader>
+  deactivate Support
+  alt Có runId
+    B1 -> AR : findByRunIdAndLevel(runId, CLO)
+    activate AR
+    AR --> B1 : List<AggregateResult>
+    deactivate AR
+    loop Mỗi CLO × lớp
+      alt Có AggregateResult đầu tiên khớp cặp ID
+        B1 -> Support : toMetricCell(agg, isOfficial, isStale)
+        activate Support
+          Support -> MC : calculate(enrolled, passed, failed, agg.getMean(), agg.getPassRate(), isOfficial, isStale)
+          activate MC
+          MC --> Support : MatrixMetricCell
+          deactivate MC
+        Support --> B1 : MatrixMetricCell
+        deactivate Support
+      else Thiếu bản ghi
+        B1 -> MC : empty(isOfficial, isStale)
+        activate MC
+        MC --> B1 : MatrixMetricCell
+        deactivate MC
+      end
+    end
+  else Không có lượt nguồn
+    B1 -> Support : fillEmptyMatrix(rowsCount, columnsCount, isOfficial, isStale)
+    activate Support
+      loop Mỗi ô trong ma trận
+        Support -> MC : empty(isOfficial, isStale)
+        activate MC
+        MC --> Support : MatrixMetricCell
+        deactivate MC
+      end
+    Support --> B1 : List<List<MatrixMetricCell>>
+    deactivate Support
+  end
+B1 --> AS : AnalyticsMatrixResponse
+deactivate B1
+end
+
+group CLO × giảng viên · Xử lý nội bộ phía máy chủ
+AS -> B2 : build(request, run, principal)
+activate B2
+  B2 -> Support : resolveCourseId(request)
+  activate Support
+    opt Không truyền courseId, có sectionIds
+      Support -> Sec : findById(request.getSectionIds()[0])
+      activate Sec
+      Sec --> Support : Optional<CourseSection>
+      deactivate Sec
+    end
+  Support --> B2 : String courseId hoặc null
+  deactivate Support
+  break Không xác định được học phần
+    B2 --> AS : throw IllegalArgumentException
+  end
+  alt Có sectionIds
+    B2 -> Sec : findAllById(request.getSectionIds())
+    activate Sec
+    Sec --> B2 : List<CourseSection>
+    deactivate Sec
+  else Có courseId
+    B2 -> Sec : findByCourseId(courseId)
+    activate Sec
+    Sec --> B2 : List<CourseSection>
+    deactivate Sec
+  end
+  B2 -> Filter : resolveRoleFlags(principal)
+  activate Filter
+  Filter --> B2 : RoleFlags
+  deactivate Filter
+  opt Có targetLecturerIds
+    B2 -> Users : findAllById(targetLecturerIds)
+    activate Users
+    Users --> B2 : List<User>
+    deactivate Users
+  end
+
+  B2 -> Support : findClosForCourse(courseId)
+  activate Support
+  Support --> B2 : List<Clo>
+  deactivate Support
+  B2 -> Support : toCloHeaders(clos)
+  activate Support
+
+  Support --> B2 : List<MatrixHeader>
+  deactivate Support
+  alt Có runId
+    B2 -> AR : findByRunIdAndLevel(runId, CLO)
+    activate AR
+    AR --> B2 : List<AggregateResult>
+    deactivate AR
+    loop Mỗi CLO × giảng viên · giữ các lớp được người đó phụ trách
+      B2 -> Support : combineAggregates(matched, isOfficial, isStale)
+      activate Support
+        alt Không có bản ghi phù hợp
+          Support -> MC : empty(isOfficial, isStale)
+          activate MC
+          MC --> Support : MatrixMetricCell
+          deactivate MC
+        else Có bản ghi phù hợp
+          Support -> MC : calculate(totalEnrolled, totalPassed, totalFailed, overallMean, null, isOfficial, isStale)
+          activate MC
+          MC --> Support : MatrixMetricCell
+          deactivate MC
+        end
+      Support --> B2 : MatrixMetricCell
+      deactivate Support
+    end
+  else Không có lượt nguồn
+    B2 -> Support : fillEmptyMatrix(rowsCount, columnsCount, isOfficial, isStale)
+    activate Support
+      loop Mỗi ô trong ma trận
+        Support -> MC : empty(isOfficial, isStale)
+        activate MC
+        MC --> Support : MatrixMetricCell
+        deactivate MC
+      end
+    Support --> B2 : List<List<MatrixMetricCell>>
+    deactivate Support
+  end
+B2 --> AS : AnalyticsMatrixResponse
+deactivate B2
+end
+
+group Chuẩn đầu ra × học kỳ · Xử lý nội bộ phía máy chủ
+AS -> B3 : build(request, run, principal)
+activate B3
+  opt Thiếu courseId và có sectionIds
+    B3 -> Sec : findById(request.getSectionIds()[0])
+    activate Sec
+    Sec --> B3 : Optional<CourseSection>
+    deactivate Sec
+    opt Có lớp
+      B3 -> Query : setCourseId(s.getCourseId())
+      activate Query
+      |||
+      deactivate Query
+    end
+  end
+  alt Chọn termIds
+    B3 -> Term : findAllById(request.getTermIds())
+    activate Term
+    Term --> B3 : List<Term>
+    deactivate Term
+  else Không chọn học kỳ
+    B3 -> Term : findAllByOrderBySortOrderDesc()
+    activate Term
+    Term --> B3 : List<Term>
+    deactivate Term
+  end
+  B3 -> Support : toTermHeaders(terms)
+  activate Support
+
+  Support --> B3 : List<MatrixHeader>
+  deactivate Support
+  alt CLO
+    B3 -> Support : findClosForCourse(request.getCourseId())
+    activate Support
+    Support --> B3 : List<Clo>
+    deactivate Support
+    B3 -> Support : toCloHeaders(clos)
+    activate Support
+
+    Support --> B3 : List<MatrixHeader>
+    deactivate Support
+  else PLO có programVersionId
+    B3 -> Support : loadPloHeaders(programVersionId)
+    activate Support
+      Support -> Plo : findByProgramVersionIdOrderByCodeAsc(programVersionId)
+      activate Plo
+      Plo --> Support : List<Plo>
+      deactivate Plo
+
+    Support --> B3 : List<MatrixHeader>
+    deactivate Support
+  else PI có programVersionId
+    B3 -> Support : loadPiHeaders(programVersionId)
+    activate Support
+      Support -> Pi : findByProgramVersionIdOrderByCodeAsc(programVersionId)
+      activate Pi
+      Pi --> Support : List<Pi>
+      deactivate Pi
+
+    Support --> B3 : List<MatrixHeader>
+    deactivate Support
+  end
+  alt Có runId
+    B3 -> AR : findByRunIdAndLevel(runId, level)
+    activate AR
+    AR --> B3 : List<AggregateResult>
+    deactivate AR
+    B3 -> Support : filterAggregatesByAccessAndSections(allAggregates, request, principal)
+    activate Support
+      Support -> Filter : resolveRoleFlags(principal)
+      activate Filter
+      Filter --> Support : RoleFlags
+      deactivate Filter
+      opt Chỉ có vai trò giảng viên
+        loop Mỗi aggregate có sectionId
+          Support -> Auth : canAccessSection(principal, sectionId, READ)
+          activate Auth
+            Auth -> Teach : canAccessSection(principal, sectionId, READ)
+            activate Teach
+              opt principal, role, sectionId và accessType hợp lệ
+                Teach -> Sec : findById(sectionId)
+                activate Sec
+                Sec --> Teach : Optional<CourseSection>
+                deactivate Sec
+              end
+              opt Tìm thấy lớp
+                Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                activate Teach
+                  loop Từng role tới khi có quyền
+                    Teach -> Teach : checkRoleForSection(role, principal, section)
+                    activate Teach
+                      opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                        Teach -> CR : findById(section.getCourseId())
+                        activate CR
+                        CR --> Teach : Optional<Course>
+                        deactivate CR
+                      end
+                    Teach --> Teach : boolean
+                    deactivate Teach
+                  end
+                Teach --> Teach : boolean
+                deactivate Teach
+              end
+            Teach --> Auth : boolean
+            deactivate Teach
+          Auth --> Support : boolean
+          deactivate Auth
+        end
+      end
+    Support --> B3 : List<AggregateResult>
+    deactivate Support
+    B3 -> Support : buildSectionToTermMapByIds(sectionIds)
+    activate Support
+      Support -> Support : distinctValidIds(sectionIds)
+      activate Support
+      Support --> Support : List<String>
+      deactivate Support
+      opt Có validIds
+        Support -> Sec : findAllById(validIds)
+        activate Sec
+        Sec --> Support : List<CourseSection>
+        deactivate Sec
+      end
+    Support --> B3 : Map<String, String>
+    deactivate Support
+    loop Mỗi chuẩn × học kỳ
+      loop Mỗi aggregate khớp mã chuẩn
+        B3 -> Support : matchesTerm(agg, termId, sectionToTermMap)
+        activate Support
+        Support --> B3 : boolean
+        deactivate Support
+      end
+      B3 -> Support : combineAggregates(matched, isOfficial, isStale)
+      activate Support
+        alt Không có bản ghi phù hợp
+          Support -> MC : empty(isOfficial, isStale)
+          activate MC
+          MC --> Support : MatrixMetricCell
+          deactivate MC
+        else Có bản ghi phù hợp
+          Support -> MC : calculate(totalEnrolled, totalPassed, totalFailed, overallMean, null, isOfficial, isStale)
+          activate MC
+          MC --> Support : MatrixMetricCell
+          deactivate MC
+        end
+      Support --> B3 : MatrixMetricCell
+      deactivate Support
+    end
+  else Không có lượt nguồn
+    B3 -> Support : fillEmptyMatrix(rowsCount, columnsCount, isOfficial, isStale)
+    activate Support
+      loop Mỗi ô trong ma trận
+        Support -> MC : empty(isOfficial, isStale)
+        activate MC
+        MC --> Support : MatrixMetricCell
+        deactivate MC
+      end
+    Support --> B3 : List<List<MatrixMetricCell>>
+    deactivate Support
+  end
+B3 --> AS : AnalyticsMatrixResponse
+deactivate B3
+end
+
+group Chuẩn đầu ra × sinh viên · Xử lý nội bộ phía máy chủ
+AS -> B4 : build(request, run, principal)
+activate B4
+  B4 -> Support : resolveCourseId(request)
+  activate Support
+    opt Không truyền courseId, có sectionIds
+      Support -> Sec : findById(request.getSectionIds()[0])
+      activate Sec
+      Sec --> Support : Optional<CourseSection>
+      deactivate Sec
+    end
+  Support --> B4 : String courseId hoặc null
+  deactivate Support
+  alt Xác định courseId · cấp CLO
+    B4 -> Support : findClosForCourse(courseId)
+    activate Support
+    Support --> B4 : List<Clo>
+    deactivate Support
+    B4 -> Support : toCloHeaders(clos)
+    activate Support
+
+    Support --> B4 : List<MatrixHeader>
+    deactivate Support
+  else Có phiên bản · PI khi chọn PI, mặc định PLO
+    alt PI
+      B4 -> Support : loadPiHeaders(programVersionId)
+      activate Support
+        Support -> Pi : findByProgramVersionIdOrderByCodeAsc(programVersionId)
+        activate Pi
+        Pi --> Support : List<Pi>
+        deactivate Pi
+
+      Support --> B4 : List<MatrixHeader>
+      deactivate Support
+    else PLO
+      B4 -> Support : loadPloHeaders(programVersionId)
+      activate Support
+        Support -> Plo : findByProgramVersionIdOrderByCodeAsc(programVersionId)
+        activate Plo
+        Plo --> Support : List<Plo>
+        deactivate Plo
+
+      Support --> B4 : List<MatrixHeader>
+      deactivate Support
+    end
+  else Còn sectionIds, chưa xác định courseId
+    B4 -> Sec : findById(request.getSectionIds()[0])
+    activate Sec
+    Sec --> B4 : Optional<CourseSection>
+    deactivate Sec
+    opt Lớp có courseId
+      B4 -> Support : findClosForCourse(sec.getCourseId())
+      activate Support
+      Support --> B4 : List<Clo>
+      deactivate Support
+      B4 -> Support : toCloHeaders(clos)
+      activate Support
+
+      Support --> B4 : List<MatrixHeader>
+      deactivate Support
+    end
+  else Không có học phần, lớp hoặc phiên bản
+    break Thiếu ngữ cảnh phân tích
+      B4 --> AS : throw IllegalArgumentException
+    end
+  end
+  B4 -> B4 : resolveTargetStudents(request, courseId, run, level, principal)
+  activate B4
+    B4 -> Filter : resolveRoleFlags(principal)
+    activate Filter
+    Filter --> B4 : RoleFlags
+    deactivate Filter
+    alt Có sectionIds
+      B4 -> Sec : findAllById(request.getSectionIds())
+      activate Sec
+      Sec --> B4 : List<CourseSection>
+      deactivate Sec
+    else Có courseId
+      B4 -> Sec : findByCourseId(courseId)
+      activate Sec
+      Sec --> B4 : List<CourseSection>
+      deactivate Sec
+    else Không có lớp hoặc học phần
+    end
+    opt Không có quyền đọc toàn cục
+      loop Mỗi lớp
+        B4 -> Auth : canAccessLoadedSection(principal, section, READ)
+        activate Auth
+          Auth -> Teach : canAccessLoadedSection(principal, section, READ)
+          activate Teach
+            loop Các role, nếu lớp chưa cho đọc do được phân công
+              Teach -> Teach : checkRoleForSection(role, principal, section)
+              activate Teach
+                opt DEAN/VICE_DEAN và lớp có courseId
+                  Teach -> CR : findById(section.getCourseId())
+                  activate CR
+                  CR --> Teach : Optional<Course>
+                  deactivate CR
+                end
+              Teach --> Teach : boolean
+              deactivate Teach
+            end
+          Teach --> Auth : boolean
+          deactivate Teach
+        Auth --> B4 : boolean
+        deactivate Auth
+      end
+    end
+    alt Còn lớp được phép đọc
+      B4 -> Enroll : findBySectionIdInAndStatus(secIds, ENROLLED)
+      activate Enroll
+      Enroll --> B4 : List<Enrollment>
+      deactivate Enroll
+    else Không còn lớp và có run
+      B4 -> SR : findByRunIdAndLevel(run.getId(), level)
+      activate SR
+      SR --> B4 : List<StudentResult>
+      deactivate SR
+    end
+    alt Có studentIds
+      opt Còn targetIds sau khi áp dụng giao với phạm vi nếu có
+        B4 -> Suc : findAllById(targetIds)
+        activate Suc
+        Suc --> B4 : List<Student>
+        deactivate Suc
+        B4 -> B4 : filterStudentsBySearch(list, request.getSearch())
+        activate B4
+        B4 --> B4 : List<Student>
+        deactivate B4
+      end
+    else Có studentId
+      opt Được đọc theo phạm vi nếu có
+        B4 -> Suc : findById(targetId)
+        activate Suc
+        Suc --> B4 : Optional<Student>
+        deactivate Suc
+        B4 -> B4 : filterStudentsBySearch(single, request.getSearch())
+        activate B4
+        B4 --> B4 : List<Student>
+        deactivate B4
+      end
+    else Có scopeStudentIds
+      B4 -> B4 : filterAndSortStudents(scopeStudentIds, request.getCohorts())
+      activate B4
+        B4 -> Suc : findAllById(studentIds)
+        activate Suc
+        Suc --> B4 : List<Student>
+        deactivate Suc
+      B4 --> B4 : List<Student>
+      deactivate B4
+      B4 -> B4 : filterStudentsBySearch(students, request.getSearch())
+      activate B4
+      B4 --> B4 : List<Student>
+      deactivate B4
+    else Còn lại · danh sách rỗng
+    end
+  B4 --> B4 : List<Student>
+  deactivate B4
+
+  alt Có runId, hàng và cột
+    B4 -> SR : findByRunIdAndLevel(runId, level)
+    activate SR
+    SR --> B4 : List<StudentResult>
+    deactivate SR
+    loop Mỗi chuẩn × sinh viên · đối chiếu bản ghi đầu tiên theo cặp ID
+      alt COMPUTED và value khác null
+        B4 -> MC : calculate(1, passed, failed, mean, null, isOfficial, isStale)
+        activate MC
+        MC --> B4 : MatrixMetricCell
+        deactivate MC
+      else Có bản ghi khác COMPUTED
+      else Còn lại
+        B4 -> MC : empty(isOfficial, isStale)
+        activate MC
+        MC --> B4 : MatrixMetricCell
+        deactivate MC
+      end
+    end
+  else Không có lượt, hàng hoặc cột
+    B4 -> Support : fillEmptyMatrix(rowsCount, columnsCount, isOfficial, isStale)
+    activate Support
+      loop Mỗi ô trong ma trận
+        Support -> MC : empty(isOfficial, isStale)
+        activate MC
+        MC --> Support : MatrixMetricCell
+        deactivate MC
+      end
+    Support --> B4 : List<List<MatrixMetricCell>>
+    deactivate Support
+  end
+B4 --> AS : AnalyticsMatrixResponse
+deactivate B4
+end
+
+@enduml

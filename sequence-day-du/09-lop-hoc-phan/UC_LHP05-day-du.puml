@@ -1,0 +1,420 @@
+@startuml
+!pragma teoz true
+title UC_LHP05 · Tải mẫu nhập lớp [downloadImportTemplate()] · Bản đầy đủ
+
+actor "Quản trị viên, Trưởng khoa hoặc Phó khoa" as A
+boundary "CsvImportModalComponent" as UI
+boundary "ListSectionsComponent" as Host
+participant "SectionService" as Client
+control "SectionController" as C
+control "SectionServiceImpl" as S
+control "SectionImportHelper" as H
+control "CsvBestEffortImportSupport" as Best
+control "AssessmentScoreTemplate" as Tpl
+control "ImportTemplateResponses" as Resp
+control "XlsxCsvConverter" as XL
+control "GlobalExceptionHandler" as E
+control "CsvTextParser" as CSV
+control "ImportFiles" as Files
+participant "CourseSectionRepository" as R
+participant "CourseRepository" as CR
+control "ScopeAuthorizationServiceImpl" as Auth
+control "CatalogScopeChecker" as K
+participant "SyllabusRepository" as YR
+participant "TermRepository" as TR
+participant "StringNormalizationUtils" as N
+participant "UserRepository" as UR
+participant "ImportErrorLimitUtils" as Limit
+control "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+
+group Tải mẫu nhập lớp
+A -> UI : downloadTemplate(format)
+activate UI
+  UI -> Host : downloadSectionTemplateFn(format)
+  activate Host
+    Host -> Client : downloadImportTemplate(format)
+    activate Client
+    Client --> Host : Observable<Blob>
+    deactivate Client
+  Host --> UI : Observable<Blob>
+  deactivate Host
+deactivate UI
+Client ->> C : getImportTemplate(format)
+activate C
+note over Client, C : GET /api/v1/sections/import-template
+alt Vai trò ADMIN hoặc DEAN hoặc VICE_DEAN
+  C -> S : generateTemplateCsv()
+  activate S
+    S -> H : generateTemplateCsv()
+    activate H
+      H -> Best : template("sections-template.csv", csv)
+      activate Best
+        Best -> Tpl : new AssessmentScoreTemplate(fileName, csvWithBom)
+        activate Tpl
+        Tpl --> Best : AssessmentScoreTemplate
+        deactivate Tpl
+      Best --> H : AssessmentScoreTemplate
+      deactivate Best
+    H --> S : AssessmentScoreTemplate
+    deactivate H
+  S --> C : AssessmentScoreTemplate
+  deactivate S
+  C -> Resp : of(template, format)
+  activate Resp
+    opt normalized == "xlsx"
+      Resp -> XL : fromCsv(content)
+      activate XL
+      XL --> Resp : byte[]
+      deactivate XL
+      Resp -> Resp : withExtension(fileName, ImportFiles.XLSX_EXTENSION)
+      activate Resp
+      Resp --> Resp : String
+      deactivate Resp
+    end
+    break Định dạng yêu cầu khác CSV và XLSX
+      Resp --> C : AppException
+      C -> E : handleAppException(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client : HTTP 400 · ErrorResponse
+    end
+  Resp --> C : ResponseEntity<byte[]>
+  deactivate Resp
+  C --> Client : HTTP 200 · byte[]
+  activate Client
+  Client --> UI : Blob
+  deactivate Client
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+group Nhập lớp học phần
+A -> UI : submitImport()
+activate UI
+  UI -> Host : importSectionsFn(file)
+  activate Host
+    Host -> Client : importSections(file)
+    activate Client
+    Client --> Host : Observable<ICsvImportResultResponse>
+    deactivate Client
+  Host --> UI : Observable<ICsvImportResultResponse>
+  deactivate Host
+deactivate UI
+Client ->> C : importSections(file, principal)
+activate C
+note over Client, C : POST /api/v1/sections/import
+alt Vai trò ADMIN hoặc DEAN hoặc VICE_DEAN
+  C -> S : importSections(file, principal)
+  activate S
+    S -> H : importSections(file, principal)
+    activate H
+      H -> CSV : read(file)
+      activate CSV
+        break Tệp trống
+          CSV --> H : BusinessRuleViolationException
+          H --> S : BusinessRuleViolationException
+          S --> C : BusinessRuleViolationException
+          C -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 422 · ErrorResponse
+        end
+        CSV -> Files : toCsvBytes(file)
+        activate Files
+          Files -> Files : toCsvBytes(file.getOriginalFilename(), file.getBytes())
+          activate Files
+            break Không đọc được tệp, Excel cũ hoặc nội dung Excel không hợp lệ
+              Files --> CSV : AppException
+              CSV --> H : AppException
+              H --> S : AppException
+              S --> C : AppException
+              C -> E : handleAppException(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 400 · ErrorResponse
+            end
+            opt Tệp .xlsx
+              Files -> XL : toCsv(content)
+              activate XL
+              XL --> Files : byte[]
+              deactivate XL
+            end
+          Files --> Files : byte[]
+          deactivate Files
+        Files --> CSV : byte[]
+        deactivate Files
+        CSV -> CSV : readBytes(csv)
+        activate CSV
+          break Thiếu dòng tiêu đề hoặc dòng dữ liệu
+            CSV --> H : BusinessRuleViolationException
+            H --> S : BusinessRuleViolationException
+            S --> C : BusinessRuleViolationException
+            C -> E : handleBusinessRuleViolation(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 422 · ErrorResponse
+          end
+          loop Mỗi dòng không rỗng
+            CSV -> CSV : parseLine(line)
+            activate CSV
+            CSV --> CSV : List<String>
+            deactivate CSV
+          end
+        CSV --> CSV : CsvTextParser.ParsedCsv
+        deactivate CSV
+      CSV --> H : CsvTextParser.ParsedCsv
+      deactivate CSV
+      H -> CSV : requireColumns(parsed.headerIndex(), "code", "courseCode", "syllabusVersion", "termCode", "lecturerUsernames")
+      activate CSV
+        break Thiếu cột bắt buộc
+          CSV --> H : BusinessRuleViolationException
+          H --> S : BusinessRuleViolationException
+          S --> C : BusinessRuleViolationException
+          C -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 422 · ErrorResponse
+        end
+      deactivate CSV
+      loop Mỗi dòng của tệp, bắt đầu tại dòng 2
+        H -> CSV : cell(parsed.headerIndex(), row, "code")
+        activate CSV
+        CSV --> H : String
+        deactivate CSV
+        H -> CSV : cell(parsed.headerIndex(), row, "courseCode")
+        activate CSV
+        CSV --> H : String
+        deactivate CSV
+        H -> CSV : cell(parsed.headerIndex(), row, "syllabusVersion")
+        activate CSV
+        CSV --> H : String
+        deactivate CSV
+        H -> CSV : cell(parsed.headerIndex(), row, "termCode")
+        activate CSV
+        CSV --> H : String
+        deactivate CSV
+        H -> CSV : cell(parsed.headerIndex(), row, "lecturerUsernames")
+        activate CSV
+        CSV --> H : String
+        deactivate CSV
+        alt Mã lớp trống hoặc mã đã gặp trong tệp
+          H -> Best : rowError(rowNum, code, message)
+          activate Best
+          Best --> H : CsvImportResultResponse.RowError
+          deactivate Best
+        else Mã lớp chưa gặp
+          H -> R : existsByCode(code)
+          activate R
+          R --> H : boolean
+          deactivate R
+          alt Mã đã tồn tại, hoặc thiếu học phần, phiên bản đề cương, học kỳ
+            H -> Best : rowError(rowNum, code, message)
+            activate Best
+            Best --> H : CsvImportResultResponse.RowError
+            deactivate Best
+          else Có đủ mã để tra cứu
+            opt Mã học phần chưa có trong bộ nhớ đệm
+              H -> CR : findByCode(k)
+              activate CR
+              CR --> H : Optional<Course>
+              deactivate CR
+            end
+            alt Không tìm thấy học phần
+              H -> Best : rowError(rowNum, code, message)
+              activate Best
+              Best --> H : CsvImportResultResponse.RowError
+              deactivate Best
+            else Tìm thấy học phần
+              H -> Auth : canManageCourseSections(principal, course.getId())
+              activate Auth
+                Auth -> K : canManageCourse(principal, course.getId())
+                activate K
+                  K -> K : canManageFacultyResource(principal, courseId, facultyLookup)
+                  activate K
+                    opt Không phải ADMIN, là lãnh đạo khoa và có mã khoa
+                      K -> CR : findById(id)
+                      activate CR
+                      CR --> K : Optional<Course>
+                      deactivate CR
+                    end
+                  K --> K : boolean
+                  deactivate K
+                K --> Auth : boolean
+                deactivate K
+              Auth --> H : boolean
+              deactivate Auth
+              alt Không quản lý học phần thuộc khoa này
+                H -> Best : rowError(rowNum, code, message)
+                activate Best
+                Best --> H : CsvImportResultResponse.RowError
+                deactivate Best
+              else Được quản lý học phần
+                H -> YR : findByCourseIdAndVersion(course.getId(), syllabusVersion)
+                activate YR
+                YR --> H : Optional<Syllabus>
+                deactivate YR
+                alt Đề cương không tồn tại hoặc chưa CONFIRMED
+                  H -> Best : rowError(rowNum, code, message)
+                  activate Best
+                  Best --> H : CsvImportResultResponse.RowError
+                  deactivate Best
+                else Đề cương hợp lệ
+                  opt Mã học kỳ chưa có trong bộ nhớ đệm
+                    H -> TR : findByCode(k)
+                    activate TR
+                    TR --> H : Optional<Term>
+                    deactivate TR
+                  end
+                  alt Học kỳ không tồn tại hoặc không OPEN
+                    H -> Best : rowError(rowNum, code, message)
+                    activate Best
+                    Best --> H : CsvImportResultResponse.RowError
+                    deactivate Best
+                  else Học kỳ hợp lệ
+                    H -> H : resolveLecturersByUsernames(rawLecturers, userCache)
+                    activate H
+                      loop Mỗi tên đăng nhập khác rỗng cho đến khi gặp lỗi
+                        H -> N : normalizeUsername(trimmed)
+                        activate N
+                        N --> H : String
+                        deactivate N
+                        opt Chưa có người dùng trong bộ nhớ đệm
+                          H -> UR : findByUsername(k)
+                          activate UR
+                          UR --> H : Optional<User>
+                          deactivate UR
+                        end
+                        opt Tài khoản tồn tại và đang hoạt động
+                          H -> S : hasLecturerRole(user)
+                          activate S
+                          S --> H : boolean
+                          deactivate S
+                        end
+                      end
+                    H --> H : List<String> hoặc null
+                    deactivate H
+                    alt Không có giảng viên hợp lệ hoặc có tài khoản không hoạt động / thiếu vai trò
+                      H -> Best : rowError(rowNum, code, message)
+                      activate Best
+                      Best --> H : CsvImportResultResponse.RowError
+                      deactivate Best
+                    else Có ít nhất một giảng viên hợp lệ
+                      H -> R : save(section)
+                      activate R
+                      alt Lưu thành công
+                        R --> H : CourseSection
+                      else Trùng khóa khi ghi
+                        R --> H : DuplicateKeyException
+                        H -> Best : rowError(rowNum, code, message)
+                        activate Best
+                        Best --> H : CsvImportResultResponse.RowError
+                        deactivate Best
+                      end
+                      deactivate R
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+      H -> Best : buildAndAudit(auditService, totalRows, successCount, errors, AuditAction.IMPORT, "course_sections", "batch", "Import CSV lớp học phần")
+      activate Best
+        Best -> Best : buildResult(totalRows, successCount, errors)
+        activate Best
+          Best -> Limit : totalCount(errors)
+          activate Limit
+          Limit --> Best : int
+          deactivate Limit
+          Best -> Limit : isTruncated(errors)
+          activate Limit
+          Limit --> Best : boolean
+          deactivate Limit
+          Best -> Limit : truncate(errors)
+          activate Limit
+          Limit --> Best : List<RowError>
+          deactivate Limit
+        Best --> Best : CsvImportResultResponse
+        deactivate Best
+        Best -> Au : record(auditService, action, collection, entityId, null, result, reason)
+        activate Au
+          opt auditService != null && id != null && id không trống
+            Au -> AuditWriter : record(action, entity, before, after, reason)
+            activate AuditWriter
+              AuditWriter -> AuditWriter : resolveCurrentUserId()
+              activate AuditWriter
+              AuditWriter --> AuditWriter : userId: String
+              deactivate AuditWriter
+              AuditWriter -> AuditWriter : resolveClientIp()
+              activate AuditWriter
+              AuditWriter --> AuditWriter : ip: String
+              deactivate AuditWriter
+              AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+              activate AuditWriter
+                AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+                activate AuditMapper
+                  AuditMapper -> AuditMapper : sanitize(before)
+                  activate AuditMapper
+                  AuditMapper --> AuditMapper : sanitizedBefore: Object
+                  deactivate AuditMapper
+                  AuditMapper -> AuditMapper : sanitize(after)
+                  activate AuditMapper
+                  AuditMapper --> AuditMapper : sanitizedAfter: Object
+                  deactivate AuditMapper
+                AuditMapper --> AuditWriter : auditLog: AuditLog
+                deactivate AuditMapper
+                AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+                activate AuditWriter
+                AuditWriter --> AuditWriter : String
+                deactivate AuditWriter
+                AuditWriter -> AuditDoc : setFacultyId(...)
+                activate AuditDoc
+                |||
+                deactivate AuditDoc
+                AuditWriter -> AuditRepo : save(auditLog)
+                activate AuditRepo
+                AuditRepo --> AuditWriter : saved: AuditLog
+                deactivate AuditRepo
+              |||
+              deactivate AuditWriter
+            |||
+            deactivate AuditWriter
+          end
+        deactivate Au
+      Best --> H : CsvImportResultResponse
+      deactivate Best
+    H --> S : CsvImportResultResponse
+    deactivate H
+  S --> C : CsvImportResultResponse
+  deactivate S
+  C --> Client : HTTP 200 · CsvImportResultResponse
+  activate Client
+  Client --> UI : ICsvImportResultResponse
+  deactivate Client
+  opt res.successCount > 0
+    activate UI
+    UI -> Host : loadSections()
+    activate Host
+    |||
+    deactivate Host
+    deactivate UI
+  end
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

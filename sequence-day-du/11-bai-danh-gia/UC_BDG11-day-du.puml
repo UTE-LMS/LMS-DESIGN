@@ -1,0 +1,136 @@
+@startuml
+!pragma teoz true
+title UC_BDG11 · Xem độ phủ chuẩn đầu ra của bài đánh giá [getCoverage()] · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "ReviewAssessmentComponent" as UI
+participant "AssessmentService" as Client
+control "AssessmentController" as C
+control "AssessmentServiceImpl" as B1
+participant "AssessmentRepository" as R
+control "AssessmentQueryAssembler" as Q
+control "AssessmentCoverageCalculator" as Cov
+participant "CloRepository" as Clo
+control "AssessmentMapperImpl" as M
+control "AssessmentChapterCoverageEvaluator" as Ch
+participant "SyllabusChapterRepository" as CoverageChRepo
+participant "CoverageResponse" as CoverageResponseDto
+
+group Xem độ phủ chuẩn đầu ra của bài đánh giá
+A -> UI : loadCoverage(assessmentId)
+activate UI
+[-> UI : loadCoverage(assessmentId)
+activate UI
+UI -> Client : getCoverage(assessmentId)
+activate Client
+Client --> UI : Observable<ICoverage>
+deactivate Client
+deactivate UI
+Client ->> C : getCoverage(id)
+activate C
+note over Client, C : GET /api/v1/assessments/{id}/coverage
+C -> B1 : getCoverage(id)
+activate B1
+B1 -> B1 : requireAssessment(id)
+activate B1
+  B1 -> R : findById(id)
+  activate R
+  R --> B1 : Optional<Assessment>
+  deactivate R
+B1 --> B1 : assessment: Assessment
+deactivate B1
+B1 -> Q : buildCoverage(assessment)
+activate Q
+  Q -> Cov : compute(assessment.getItems())
+  activate Cov
+    opt items != null && items không trống
+      loop Mỗi CLO có điểm tối đa trong ma trận
+        Cov -> Cov : percentage(points, totalPoints)
+        activate Cov
+        Cov --> Cov : double
+        deactivate Cov
+      end
+      loop Mỗi mức Bloom trong ma trận
+        Cov -> Cov : percentage(bucket[1], totalPoints)
+        activate Cov
+        Cov --> Cov : double
+        deactivate Cov
+      end
+    end
+  Cov --> Q : summary: CoverageSummary
+  deactivate Cov
+  Q -> Clo : findAllById(cloIds)
+  activate Clo
+  Clo --> Q : List<Clo>
+  deactivate Clo
+  Q -> M : toCoverageResponse(summary, cloCodes)
+  activate M
+
+  M --> Q : response: CoverageResponse
+  deactivate M
+  Q -> Ch : evaluateForItems(assessment.getSyllabusId(), assessment.getChapterIds(), assessment.getItems())
+  activate Ch
+    Ch -> Ch : evaluate(syllabusId, chapterIds, actualCloIds)
+    activate Ch
+      opt chapterIds != null && chapterIds không trống
+        Ch -> CoverageChRepo : findAllById(chapterIds)
+        activate CoverageChRepo
+        CoverageChRepo --> Ch : List<SyllabusChapter>
+        deactivate CoverageChRepo
+        Ch -> Ch : loadCloMap(syllabusId, orderedChapters)
+        activate Ch
+          opt cloIds không trống
+            Ch -> Clo : findAllById(cloIds)
+            activate Clo
+            Clo --> Ch : List<Clo>
+            deactivate Clo
+          end
+        Ch --> Ch : Map<String, Clo>
+        deactivate Ch
+      end
+    Ch --> Ch : ChapterCoverageResponse
+    deactivate Ch
+  Ch --> Q : ChapterCoverageResponse
+  deactivate Ch
+  Q -> CoverageResponseDto : setChapterCoverage(...)
+  activate CoverageResponseDto
+  |||
+  deactivate CoverageResponseDto
+  opt assessment.getScope() == AssessmentScope.SECTION và sectionId có giá trị
+    Q -> Q : computeSectionCloWeightTotals(assessment)
+    activate Q
+      Q -> R : findBySectionId(assessment.getSectionId())
+      activate R
+      R --> Q : List<Assessment>
+      deactivate R
+      opt totalByClo không trống
+        Q -> Clo : findAllById(...)
+        activate Clo
+        Clo --> Q : List<Clo>
+        deactivate Clo
+      end
+      loop Mỗi CLO có trọng số của lớp
+        Q -> Q : weightStatus(e.getValue())
+        activate Q
+        Q --> Q : String
+        deactivate Q
+      end
+    Q --> Q : List<SectionCloWeightTotalResponse>
+    deactivate Q
+    Q -> CoverageResponseDto : setSectionCloWeightTotals(...)
+    activate CoverageResponseDto
+    |||
+    deactivate CoverageResponseDto
+  end
+Q --> B1 : CoverageResponse
+deactivate Q
+B1 --> C : CoverageResponse
+deactivate B1
+C --> Client : HTTP 200 · CoverageResponse
+deactivate C
+activate Client
+Client --> UI : ICoverage
+deactivate Client
+end
+
+@enduml

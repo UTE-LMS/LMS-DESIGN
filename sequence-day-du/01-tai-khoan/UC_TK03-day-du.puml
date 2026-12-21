@@ -1,0 +1,55 @@
+@startuml
+!pragma teoz true
+title UC_TK03 · Đăng xuất · Bản đầy đủ
+
+actor "Người dùng đã đăng nhập" as A
+boundary "ManagementHeaderComponent" as UI
+participant "AuthService" as Client
+control "AuthController" as C
+control "AuthServiceImpl" as S
+participant "UserRepository" as R
+
+group Đăng xuất
+A -> UI : doLogout()
+activate UI
+UI -> Client : logout()
+activate Client
+Client -> Client : getToken()
+activate Client
+Client --> Client : string
+deactivate Client
+|||
+deactivate Client
+|||
+deactivate UI
+opt hadToken
+  alt Yêu cầu đến được AuthController với phiên hợp lệ
+    Client ->> C : logout(principal)
+    activate C
+    note over Client, C : POST /api/v1/auth/logout
+    C -> S : logout(principal.getId())
+    activate S
+    opt userId != null && userId không trống
+      S -> R : incrementTokenVersion(userId)
+      activate R
+      R --> S : updated: long
+      deactivate R
+    end
+    |||
+    deactivate S
+    C --> Client : HTTP 200 · Map<String, String>
+    deactivate C
+  else Phiên hết hiệu lực hoặc yêu cầu HTTP lỗi
+    [--> Client : err: HttpErrorResponse
+  end
+end
+activate Client
+Client -> Client : clearSession()
+activate Client
+|||
+deactivate Client
+|||
+deactivate Client
+end
+
+@enduml

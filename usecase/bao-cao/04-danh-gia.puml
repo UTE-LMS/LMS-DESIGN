@@ -1,0 +1,89 @@
+@startuml
+left to right direction
+title 04. Bài đánh giá và nhập điểm theo lô
+
+actor "Quản trị viên\n(toàn hệ thống)" as A
+actor "Trưởng khoa hoặc\nPhó khoa\n(trong khoa)" as F
+actor "Giảng viên" as L
+actor "Người dùng\nđã đăng nhập" as U
+
+package "Khung bài đánh giá" {
+  usecase "Tra cứu khung" as Goal1
+  usecase "Xem khung bài đánh giá đề cương" as BDG02
+  BDG02 .up.> Goal1 : <<extend>>
+  usecase "Biên soạn khung" as Goal2
+  usecase "Tạo khung bài đánh giá đề cương" as BDG03
+  BDG03 .up.> Goal2 : <<extend>>
+  usecase "Nhập khung bài đánh giá đề cương" as BDG04
+  BDG04 .up.> Goal2 : <<extend>>
+}
+
+package "Bài đánh giá và ma trận" {
+  usecase "Quản lý bài của lớp" as Goal3
+  usecase "Xem bài đánh giá lớp" as BDG01
+  BDG01 .down.> Goal3 : <<extend>>
+  usecase "Tạo bài đánh giá lớp" as BDG05
+  BDG05 .down.> Goal3 : <<extend>>
+  usecase "Nhập bài đánh giá lớp" as BDG08
+  BDG08 .down.> Goal3 : <<extend>>
+  usecase "Hiệu chỉnh bài và ma trận" as Goal4
+  usecase "Cập nhật bài đánh giá" as BDG06
+  BDG06 .down.> Goal4 : <<extend>>
+  usecase "Xóa bài đánh giá" as BDG07
+  BDG07 .down.> Goal4 : <<extend>>
+  usecase "Thiết lập ma trận câu hỏi và CLO" as BDG09
+  BDG09 .down.> Goal4 : <<extend>>
+  usecase "Nhập ma trận câu hỏi và CLO từ\ntệp" as BDG10
+  BDG10 .down.> Goal4 : <<extend>>
+  usecase "Kiểm tra độ phủ" as Goal5
+  usecase "Xem độ phủ chuẩn đầu ra của bài\nđánh giá" as BDG11
+  BDG11 .down.> Goal5 : <<extend>>
+  usecase "Kiểm soát khóa ma trận" as Goal6
+  usecase "Khóa ma trận bài đánh giá" as BDG12
+  BDG12 .down.> Goal6 : <<extend>>
+  usecase "Mở khóa ma trận bài đánh giá" as BDG13
+  BDG13 .down.> Goal6 : <<extend>>
+}
+
+package "Kết quả đánh giá" {
+  usecase "Tra cứu kết quả" as Goal7
+  usecase "Xem bảng điểm bài đánh giá" as BDG14
+  BDG14 .up.> Goal7 : <<extend>>
+  usecase "Xuất bảng điểm bài đánh giá" as BDG15
+  BDG15 .up.> Goal7 : <<extend>>
+  usecase "Xem kết quả đo của bài đánh giá" as BDG16
+  BDG16 .up.> Goal7 : <<extend>>
+}
+
+package "Nhập điểm theo lô" {
+  usecase "Tra cứu lô và lấy mẫu" as Goal8
+  usecase "Tải tệp mẫu nhập điểm" as NDI01
+  NDI01 .up.> Goal8 : <<extend>>
+  usecase "Tra cứu lô nhập điểm" as NDI03
+  NDI03 .up.> Goal8 : <<extend>>
+  usecase "Xử lý lô điểm" as Goal9
+  usecase "Tạo lô nhập điểm" as NDI02
+  NDI02 .up.> Goal9 : <<extend>>
+  usecase "Kiểm tra lô nhập điểm" as NDI04
+  NDI04 .up.> Goal9 : <<extend>>
+  usecase "Xác nhận lô nhập điểm" as NDI05
+  NDI05 .up.> Goal9 : <<extend>>
+  usecase "Hoàn tác lô nhập điểm" as NDI06
+  NDI06 .up.> Goal9 : <<extend>>
+}
+
+A --|> U
+F --|> U
+L --|> U
+U -- Goal1
+U -- Goal2
+Goal3 -- U
+Goal4 -- U
+Goal5 -- U
+Goal6 -- A
+Goal6 -- L
+U -- Goal7
+U -- Goal8
+A -- Goal9
+L -- Goal9
+@enduml

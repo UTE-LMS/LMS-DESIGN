@@ -1,0 +1,1326 @@
+@startuml
+!pragma teoz true
+title UC_DC02 · Tải mẫu đề cương [downloadImportTemplate()] · Bản đầy đủ
+
+actor "Người có quyền soạn đề cương của học phần" as A
+control "ISyllabusImportController" as HUI
+participant "SyllabusService" as Client
+control "SyllabusController" as C
+control "ScopeAuthorizationServiceImpl" as Auth
+control "CatalogScopeChecker" as Check
+participant "CourseRepository" as CR
+control "SyllabusImportServiceImpl" as IS
+control "SyllabusImportParser" as P
+participant "XlsxCsvConverter" as XL
+participant "AssessmentScoreTemplate" as Tpl
+control "GlobalExceptionHandler" as E
+participant "ImportTemplateResponses" as Resp
+participant "UserPrincipal" as Principal
+participant "ImportFiles" as Files
+control "CsvTextParser" as CSV
+participant "SyllabusRepository" as YR
+participant "CloRepository" as LR
+participant "CloPiLinkRepository" as MR
+participant "SyllabusChapterRepository" as HR
+participant "AssessmentRepository" as AR
+entity "Syllabus" as Y
+participant "other:Syllabus" as Other
+entity "SyllabusChapter" as Chapter
+entity "CloPiLink" as Link
+participant "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+control "CloMapperImpl" as CM
+control "SyllabusChapterServiceImpl" as CH
+control "CloPiLinkServiceImpl" as LS
+participant "PiRepository" as IR
+control "CloPiLinkMapperImpl" as LM
+participant "ListSyllabiComponent" as Host
+
+group Tải mẫu đề cương
+A -> HUI : downloadTemplate(format, part)
+activate HUI
+  HUI -> Client : downloadImportTemplate(courseId, format, resolvedPart)
+  activate Client
+  Client --> HUI : Observable<Blob>
+  deactivate Client
+deactivate HUI
+Client ->> C : getImportTemplateCsv(courseId, format, part)
+activate C
+note over Client, C : GET /api/v1/courses/{courseId}/syllabi/import-template
+C -> Auth : canEditCourseSyllabus(principal, courseId)
+activate Auth
+  Auth -> Check : canEditCourseSyllabus(principal, courseId)
+  activate Check
+    Check -> Check : canManageCourse(principal, courseId)
+    activate Check
+      Check -> Check : canManageFacultyResource(principal, courseId, facultyLookup)
+      activate Check
+        opt Lãnh đạo khoa có khoa và cần đối chiếu
+          Check -> CR : findById(id)
+          activate CR
+          CR --> Check : Optional<Course>
+          deactivate CR
+        end
+      Check --> Check : boolean
+      deactivate Check
+    Check --> Check : boolean
+    deactivate Check
+    opt Không quản lý học phần và có vai trò LECTURER
+      Check -> CR : findById(courseId)
+      activate CR
+      CR --> Check : Optional<Course>
+      deactivate CR
+      opt Tìm thấy học phần
+        Check -> Check : isAssignedCourseLecturer(course, principal.getId())
+        activate Check
+        Check --> Check : boolean
+        deactivate Check
+      end
+    end
+  Check --> Auth : boolean
+  deactivate Check
+Auth --> C : boolean
+deactivate Auth
+alt Có quyền soạn đề cương của học phần
+  alt normalized == "xlsx"
+    C -> IS : generateTemplateXlsx()
+    activate IS
+      IS -> P : generateTemplateXlsx()
+      activate P
+        P -> XL : fromMultiSheetCsv(sheets)
+        activate XL
+        XL --> P : byte[]
+        deactivate XL
+        P -> Tpl : new AssessmentScoreTemplate("syllabus-template.xlsx", content)
+        activate Tpl
+        Tpl --> P : AssessmentScoreTemplate
+        deactivate Tpl
+      P --> IS : AssessmentScoreTemplate
+      deactivate P
+    IS --> C : AssessmentScoreTemplate
+    deactivate IS
+  else normalized == "csv"
+    C -> IS : generateTemplateCsv(part)
+    activate IS
+      IS -> P : generateTemplateCsv(part)
+      activate P
+        break part khác "clos" và "chapters"
+          P --> IS : AppException
+          IS --> C : AppException
+          C -> E : handleAppException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 400 · ErrorResponse
+        end
+        P -> Tpl : new AssessmentScoreTemplate(fileName, content)
+        activate Tpl
+        Tpl --> P : AssessmentScoreTemplate
+        deactivate Tpl
+      P --> IS : AssessmentScoreTemplate
+      deactivate P
+    IS --> C : AssessmentScoreTemplate
+    deactivate IS
+    C -> Resp : of(template, "csv")
+    activate Resp
+    Resp --> C : ResponseEntity<byte[]>
+    deactivate Resp
+  else Định dạng khác
+    break Định dạng mẫu không hợp lệ
+      C -> E : handleAppException(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client : HTTP 400 · ErrorResponse
+    end
+  end
+  C --> Client : HTTP 200 · byte[]
+  activate Client
+  Client --> HUI : Blob
+  deactivate Client
+else Bị từ chối quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+group Xác nhận nhập đề cương
+A -> HUI : submitImportStep()
+activate HUI
+  HUI -> Client : importSyllabusCsv(courseId, version, file, effectiveFromTermId, chaptersFile)
+  activate Client
+    Client -> Client : buildImportFormData(version, file, effectiveFromTermId, chaptersFile)
+    activate Client
+    Client --> Client : FormData
+    deactivate Client
+  Client --> HUI : Observable<ISyllabusCsvImportResponse>
+  deactivate Client
+deactivate HUI
+Client ->> C : importSyllabusCsv(courseId, version, effectiveFromTermId, file, chaptersFile, principal)
+activate C
+note over Client, C : POST /api/v1/courses/{courseId}/syllabi/import
+C -> Auth : canEditCourseSyllabus(principal, courseId)
+activate Auth
+  Auth -> Check : canEditCourseSyllabus(principal, courseId)
+  activate Check
+    Check -> Check : canManageCourse(principal, courseId)
+    activate Check
+      Check -> Check : canManageFacultyResource(principal, courseId, facultyLookup)
+      activate Check
+        opt Lãnh đạo khoa có khoa và cần đối chiếu
+          Check -> CR : findById(id)
+          activate CR
+          CR --> Check : Optional<Course>
+          deactivate CR
+        end
+      Check --> Check : boolean
+      deactivate Check
+    Check --> Check : boolean
+    deactivate Check
+    opt Không quản lý học phần và có vai trò LECTURER
+      Check -> CR : findById(courseId)
+      activate CR
+      CR --> Check : Optional<Course>
+      deactivate CR
+      opt Tìm thấy học phần
+        Check -> Check : isAssignedCourseLecturer(course, principal.getId())
+        activate Check
+        Check --> Check : boolean
+        deactivate Check
+      end
+    end
+  Check --> Auth : boolean
+  deactivate Check
+Auth --> C : boolean
+deactivate Auth
+alt Có quyền soạn đề cương của học phần
+  opt principal != null
+    C -> Principal : getId()
+    activate Principal
+    Principal --> C : String
+    deactivate Principal
+  end
+  C -> IS : importSyllabusCsv(courseId, version, effectiveFromTermId, file, chaptersFile, actorId)
+  activate IS
+    IS -> IS : prepareImport(courseId, version, file, chaptersFile)
+    activate IS
+      IS -> CR : existsById(courseId)
+      activate CR
+      CR --> IS : boolean
+      deactivate CR
+      break Học phần không tồn tại
+        IS --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+      break Mã phiên bản trống
+        IS --> C : BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+      end
+      IS -> P : parse(file, chaptersFile)
+      activate P
+        P -> P : readImportInputs(file, chaptersFile)
+        activate P
+          break Tệp CLO trống
+            P --> IS : BusinessRuleViolationException
+            IS --> C : BusinessRuleViolationException
+            C -> E : handleBusinessRuleViolation(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 422 · ErrorResponse
+          end
+          P -> P : isLegacyXls(fileName)
+          activate P
+          P --> P : boolean
+          deactivate P
+          opt Tệp đề cương hoặc tệp chương là .xls
+            P -> Files : toCsvBytes(file hoặc chaptersFile)
+            activate Files
+            Files --> P : byte[]
+            deactivate Files
+            break Định dạng Excel cũ bị từ chối
+              P --> IS : AppException
+              IS --> C : AppException
+              C -> E : handleAppException(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 400 · ErrorResponse
+            end
+          end
+          P -> Files : isXlsx(fileName)
+          activate Files
+          Files --> P : boolean
+          deactivate Files
+          alt Nhập một tệp .xlsx
+            break Gửi thêm tệp chương khi đã chọn Excel
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            break Không đọc được tệp hoặc nội dung Excel không hợp lệ
+              P --> IS : AppException
+              IS --> C : AppException
+              C -> E : handleAppException(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 400 · ErrorResponse
+            end
+            P -> XL : getSheetNames(bytes)
+            activate XL
+            XL --> P : List<String>
+            deactivate XL
+            break Thiếu sheet CLOs hoặc Chapters
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            P -> XL : toCsvBySheetName(bytes, SHEET_CLOS)
+            activate XL
+            XL --> P : byte[]
+            deactivate XL
+            P -> CSV : readBytes(csv)
+            activate CSV
+              loop Dòng tiêu đề và các dòng dữ liệu
+                CSV -> CSV : parseLine(line)
+                activate CSV
+                CSV --> CSV : List<String>
+                deactivate CSV
+              end
+            CSV --> P : CsvTextParser.ParsedCsv
+            deactivate CSV
+            P -> XL : toCsvBySheetName(bytes, SHEET_CHAPTERS)
+            activate XL
+            XL --> P : byte[]
+            deactivate XL
+            P -> CSV : readBytes(csv)
+            activate CSV
+              loop Dòng tiêu đề và các dòng dữ liệu
+                CSV -> CSV : parseLine(line)
+                activate CSV
+                CSV --> CSV : List<String>
+                deactivate CSV
+              end
+            CSV --> P : CsvTextParser.ParsedCsv
+            deactivate CSV
+          else Nhập hai tệp CSV
+            break Thiếu tệp chương
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            P -> Files : isXlsx(chaptersFile.getOriginalFilename())
+            activate Files
+            Files --> P : boolean
+            deactivate Files
+            break Tệp chương phải là CSV
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            P -> CSV : read(file)
+            activate CSV
+              CSV -> Files : toCsvBytes(file)
+              activate Files
+                opt Tệp .xlsx
+                  Files -> XL : toCsv(content)
+                  activate XL
+                  XL --> Files : byte[]
+                  deactivate XL
+                end
+              Files --> CSV : byte[]
+              deactivate Files
+              CSV -> CSV : readBytes(csv)
+              activate CSV
+                loop Dòng tiêu đề và các dòng dữ liệu
+                  CSV -> CSV : parseLine(line)
+                  activate CSV
+                  CSV --> CSV : List<String>
+                  deactivate CSV
+                end
+              CSV --> CSV : CsvTextParser.ParsedCsv
+              deactivate CSV
+            CSV --> P : CsvTextParser.ParsedCsv
+            deactivate CSV
+            P -> CSV : read(chaptersFile)
+            activate CSV
+              CSV -> Files : toCsvBytes(chaptersFile)
+              activate Files
+                opt Tệp .xlsx
+                  Files -> XL : toCsv(content)
+                  activate XL
+                  XL --> Files : byte[]
+                  deactivate XL
+                end
+              Files --> CSV : byte[]
+              deactivate Files
+              CSV -> CSV : readBytes(csv)
+              activate CSV
+                loop Dòng tiêu đề và các dòng dữ liệu
+                  CSV -> CSV : parseLine(line)
+                  activate CSV
+                  CSV --> CSV : List<String>
+                  deactivate CSV
+                end
+              CSV --> CSV : CsvTextParser.ParsedCsv
+              deactivate CSV
+            CSV --> P : CsvTextParser.ParsedCsv
+            deactivate CSV
+          end
+        P --> P : ParsedPair
+        deactivate P
+        P -> P : parseSyllabusData(pair)
+        activate P
+          P -> CSV : requireColumns(closCsv.headerIndex(), "cloCode", "bloomLevel", "defaultPassThreshold")
+          activate CSV
+            break Thiếu cột bắt buộc của CLO
+              CSV --> P : BusinessRuleViolationException
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+          deactivate CSV
+          loop Mỗi dòng CLO
+            P -> CSV : cell(closCsv.headerIndex(), row, "cloCode")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            break Mã CLO trống hoặc trùng khi so không phân biệt hoa thường
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            P -> CSV : cell(closCsv.headerIndex(), row, "bloomLevel")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            P -> CSV : parseIntOrDefault(rawBloom, 0)
+            activate CSV
+            CSV --> P : int
+            deactivate CSV
+            break Mức Bloom ngoài 1–6
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            P -> CSV : cell(closCsv.headerIndex(), row, "defaultPassThreshold")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            P -> P : parseUnitDoubleInContext(pair.cloPrefix(), raw, "defaultPassThreshold", rowNum)
+            activate P
+              P -> CSV : parseUnitDouble(raw, fieldLabel, rowNum)
+              activate CSV
+                break Ngưỡng đạt nằm ngoài (0, 1] hoặc không phải số
+                  CSV --> P : BusinessRuleViolationException
+                  P --> IS : BusinessRuleViolationException
+                  IS --> C : BusinessRuleViolationException
+                  C -> E : handleBusinessRuleViolation(ex, request)
+                  activate E
+                  E --> C : ResponseEntity<ErrorResponse>
+                  deactivate E
+                  C --> Client : HTTP 422 · ErrorResponse
+                end
+              CSV --> P : double
+              deactivate CSV
+            P --> P : double
+            deactivate P
+            P -> CSV : cell(closCsv.headerIndex(), row, "cloDescription")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+          end
+          P -> CSV : requireColumns(chaptersCsv.headerIndex(), "code", "title", "cloCodes")
+          activate CSV
+            break Thiếu cột bắt buộc của chương
+              CSV --> P : BusinessRuleViolationException
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+          deactivate CSV
+          loop Mỗi dòng chương
+            P -> CSV : cell(chaptersCsv.headerIndex(), row, "code")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            P -> CSV : cell(chaptersCsv.headerIndex(), row, "title")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            break Mã chương sai hoặc trùng, tên chương trống hoặc quá dài
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            opt Có cột mô tả
+              P -> CSV : cell(chaptersCsv.headerIndex(), row, "description")
+              activate CSV
+              CSV --> P : String
+              deactivate CSV
+              P -> P : normalizeOptional(raw)
+              activate P
+              P --> P : String hoặc null
+              deactivate P
+              break Mô tả chương quá dài
+                P --> IS : BusinessRuleViolationException
+                IS --> C : BusinessRuleViolationException
+                C -> E : handleBusinessRuleViolation(ex, request)
+                activate E
+                E --> C : ResponseEntity<ErrorResponse>
+                deactivate E
+                C --> Client : HTTP 422 · ErrorResponse
+              end
+            end
+            P -> CSV : cell(chaptersCsv.headerIndex(), row, "cloCodes")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            P -> P : resolveAndValidateChapterClos(prefix, rowNum, code, rawCloCodes, closByUpper)
+            activate P
+              break Chương chưa có CLO hoặc tham chiếu mã CLO không tồn tại
+                P --> IS : BusinessRuleViolationException
+                IS --> C : BusinessRuleViolationException
+                C -> E : handleBusinessRuleViolation(ex, request)
+                activate E
+                E --> C : ResponseEntity<ErrorResponse>
+                deactivate E
+                C --> Client : HTTP 422 · ErrorResponse
+              end
+            P --> P : List<String>
+            deactivate P
+          end
+          break Còn CLO chưa được gán vào chương nào
+            P --> IS : BusinessRuleViolationException
+            IS --> C : BusinessRuleViolationException
+            C -> E : handleBusinessRuleViolation(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 422 · ErrorResponse
+          end
+        P --> P : ParsedSyllabusData
+        deactivate P
+      P --> IS : ParsedSyllabusData
+      deactivate P
+      IS -> YR : findByCourseIdAndVersion(courseId, trimmedVersion)
+      activate YR
+      YR --> IS : Optional<Syllabus>
+      deactivate YR
+      break Đề cương cùng mã đã lưu trữ
+        IS --> C : BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+      end
+      IS -> IS : captureExistingCloCodeMap(existingSyllabusOpt)
+      activate IS
+        opt Có đề cương cùng mã
+          IS -> LR : findBySyllabusIdOrderByCodeAsc(existingSyllabus.getId())
+          activate LR
+          LR --> IS : List<Clo>
+          deactivate LR
+        end
+      IS --> IS : Map<String, String>
+      deactivate IS
+      opt Có đề cương cùng mã
+        IS -> MR : findBySyllabusId(existingSyllabus.getId())
+        activate MR
+        MR --> IS : List<CloPiLink>
+        deactivate MR
+      end
+      IS -> IS : ensureNoLinkedCloRemoved(existingLinks, previousCloCodeById, data.cloUpperCodes())
+      activate IS
+        break Tệp bỏ CLO đang có liên kết PI
+          IS --> C : BusinessRuleViolationException
+          C -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 422 · ErrorResponse
+        end
+      deactivate IS
+      opt Có đề cương cùng mã
+        IS -> HR : findBySyllabusIdOrderByCodeAsc(existingSyllabus.getId())
+        activate HR
+        HR --> IS : List<SyllabusChapter>
+        deactivate HR
+      end
+      IS -> IS : findRemovedChaptersAndGuardAssessments(existingSyllabusOpt, existingChapters, data.chapterUpperCodes())
+      activate IS
+        opt Có chương sẽ bị bỏ
+          IS -> AR : findBySyllabusId(existingSyllabus.getId())
+          activate AR
+          AR --> IS : List<Assessment>
+          deactivate AR
+          break Chương bị bỏ đang được bài đánh giá tham chiếu
+            IS --> C : BusinessRuleViolationException
+            C -> E : handleBusinessRuleViolation(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 422 · ErrorResponse
+          end
+        end
+      IS --> IS : List<SyllabusChapter>
+      deactivate IS
+    IS --> IS : PreparedSyllabusImport
+    deactivate IS
+    IS -> IS : resolveOrResetDraftSyllabus(existingSyllabusOpt, courseId, trimmedVersion, effectiveFromTermId)
+    activate IS
+      alt Đã có phiên bản cùng mã
+        IS -> LR : deleteBySyllabusId(syl.getId())
+        activate LR
+        |||
+        deactivate LR
+        opt Có học kỳ hiệu lực được gửi
+          IS -> Y : setEffectiveFromTermId(effectiveFromTermId)
+          activate Y
+          |||
+          deactivate Y
+        end
+        IS -> YR : save(syl)
+        activate YR
+        YR --> IS : Syllabus
+        deactivate YR
+      else Tạo phiên bản mới
+        IS -> YR : save(syllabus)
+        activate YR
+        YR --> IS : Syllabus
+        deactivate YR
+      end
+    IS --> IS : Syllabus
+    deactivate IS
+    IS -> IS : archiveOtherConfirmedSyllabi(courseId, syllabus.getId())
+    activate IS
+      IS -> YR : findByCourseIdAndStatus(courseId, SyllabusStatus.CONFIRMED)
+      activate YR
+      YR --> IS : List<Syllabus>
+      deactivate YR
+      loop Mỗi đề cương đã xác nhận khác ID đang nhập
+        IS -> Other : setStatus(SyllabusStatus.ARCHIVED)
+        activate Other
+        |||
+        deactivate Other
+        IS -> YR : save(other)
+        activate YR
+        YR --> IS : Syllabus
+        deactivate YR
+      end
+    deactivate IS
+    IS -> IS : saveClos(syllabus.getId(), courseId, data.clos())
+    activate IS
+
+      IS -> LR : saveAll(entities)
+      activate LR
+      LR --> IS : List<Clo>
+      deactivate LR
+    IS --> IS : List<Clo>
+    deactivate IS
+    IS -> IS : saveAndSyncChapters(syllabus.getId(), data.chapters(), existingChapters, removedChapters, cloByUpperCode)
+    activate IS
+      opt Có chương được phép bỏ
+        IS -> HR : deleteAll(removedChapters)
+        activate HR
+        |||
+        deactivate HR
+      end
+      loop Mỗi chương trong tệp
+        alt Có chương cùng mã
+          IS -> Chapter : setCode(draft.code())
+          activate Chapter
+          |||
+          deactivate Chapter
+          IS -> Chapter : setTitle(draft.title())
+          activate Chapter
+          |||
+          deactivate Chapter
+          IS -> Chapter : setDescription(draft.description())
+          activate Chapter
+          |||
+          deactivate Chapter
+          IS -> Chapter : setCloIds(cloIds)
+          activate Chapter
+          |||
+          deactivate Chapter
+        else Chương mới
+        end
+      end
+      IS -> HR : saveAll(toSave)
+      activate HR
+      HR --> IS : List<SyllabusChapter>
+      deactivate HR
+    IS --> IS : List<SyllabusChapter>
+    deactivate IS
+    IS -> IS : remapCloPiLinksAfterReimport(existingLinks, previousCloCodeById, cloByUpperCode)
+    activate IS
+      opt Có liên kết cũ
+        loop Mỗi liên kết có CLO mới ứng với mã cũ
+          IS -> Link : setCloId(newClo.getId())
+          activate Link
+          |||
+          deactivate Link
+        end
+        IS -> MR : saveAll(existingLinks)
+        activate MR
+        MR --> IS : List<CloPiLink>
+        deactivate MR
+      end
+    IS --> IS : List<CloPiLink>
+    deactivate IS
+    IS -> Au : record(auditService, AuditAction.IMPORT, "syllabi", syllabus.getId(), null, ..., "Import đề cương (CLO và Chương học)")
+    activate Au
+      opt auditService != null && id != null && id không trống
+        Au -> AuditWriter : record(action, entity, before, after, reason)
+        activate AuditWriter
+          AuditWriter -> AuditWriter : resolveCurrentUserId()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : userId: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : resolveClientIp()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : ip: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+          activate AuditWriter
+            AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+            activate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(before)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedBefore: Object
+              deactivate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(after)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedAfter: Object
+              deactivate AuditMapper
+            AuditMapper --> AuditWriter : auditLog: AuditLog
+            deactivate AuditMapper
+            AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+            activate AuditWriter
+            AuditWriter --> AuditWriter : String
+            deactivate AuditWriter
+            AuditWriter -> AuditDoc : setFacultyId(...)
+            activate AuditDoc
+            |||
+            deactivate AuditDoc
+            AuditWriter -> AuditRepo : save(auditLog)
+            activate AuditRepo
+            AuditRepo --> AuditWriter : saved: AuditLog
+            deactivate AuditRepo
+          |||
+          deactivate AuditWriter
+        |||
+        deactivate AuditWriter
+      end
+    deactivate Au
+    IS -> CM : toResponseList(savedClos)
+    activate CM
+      loop Mỗi clo
+        CM -> CM : toResponse(clo)
+        activate CM
+
+        CM --> CM : CloResponse
+        deactivate CM
+      end
+    CM --> IS : List<CloResponse>
+    deactivate CM
+    IS -> CH : toResponses(savedChapters, cloById)
+    activate CH
+      loop Mỗi chương
+        CH -> CH : toResponse(ch, safeCloMap)
+        activate CH
+
+        CH --> CH : SyllabusChapterResponse
+        deactivate CH
+      end
+    CH --> IS : List<SyllabusChapterResponse>
+    deactivate CH
+    IS -> LS : toEnrichedResponses(remappedLinks, piRepository, cloPiLinkMapper)
+    activate LS
+      opt Có liên kết
+        opt Có ID PI
+          LS -> IR : findAllById(piIds)
+          activate IR
+          IR --> LS : List<Pi>
+          deactivate IR
+        end
+        LS -> LM : toResponseList(links, piCodeById)
+        activate LM
+          loop Mỗi link
+            LM -> LM : toResponse(link, ...)
+            activate LM
+            LM --> LM : CloPiLinkResponse
+            deactivate LM
+          end
+        LM --> LS : List<CloPiLinkResponse>
+        deactivate LM
+      end
+    LS --> IS : List<CloPiLinkResponse>
+    deactivate LS
+  IS --> C : SyllabusCsvImportResponse
+  deactivate IS
+  C --> Client : HTTP 200 · SyllabusCsvImportResponse
+  activate Client
+  Client --> HUI : ISyllabusCsvImportResponse
+  deactivate Client
+  activate HUI
+  HUI -> Host : loadSyllabi(this.selectedCourseId())\n(deps.onImported())
+  activate Host
+  |||
+  deactivate Host
+  deactivate HUI
+else Bị từ chối quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+group Xem trước đề cương
+A -> HUI : previewImportStep()
+activate HUI
+  HUI -> Client : previewImportSyllabusCsv(courseId, version, file, effectiveFromTermId, chaptersFile)
+  activate Client
+    Client -> Client : buildImportFormData(version, file, effectiveFromTermId, chaptersFile)
+    activate Client
+    Client --> Client : FormData
+    deactivate Client
+  Client --> HUI : Observable<ISyllabusCsvImportResponse>
+  deactivate Client
+deactivate HUI
+Client ->> C : previewImportSyllabusCsv(courseId, version, effectiveFromTermId, file, chaptersFile)
+activate C
+note over Client, C : POST /api/v1/courses/{courseId}/syllabi/import/preview
+C -> Auth : canEditCourseSyllabus(principal, courseId)
+activate Auth
+  Auth -> Check : canEditCourseSyllabus(principal, courseId)
+  activate Check
+    Check -> Check : canManageCourse(principal, courseId)
+    activate Check
+      Check -> Check : canManageFacultyResource(principal, courseId, facultyLookup)
+      activate Check
+        opt Lãnh đạo khoa có khoa và cần đối chiếu
+          Check -> CR : findById(id)
+          activate CR
+          CR --> Check : Optional<Course>
+          deactivate CR
+        end
+      Check --> Check : boolean
+      deactivate Check
+    Check --> Check : boolean
+    deactivate Check
+    opt Không quản lý học phần và có vai trò LECTURER
+      Check -> CR : findById(courseId)
+      activate CR
+      CR --> Check : Optional<Course>
+      deactivate CR
+      opt Tìm thấy học phần
+        Check -> Check : isAssignedCourseLecturer(course, principal.getId())
+        activate Check
+        Check --> Check : boolean
+        deactivate Check
+      end
+    end
+  Check --> Auth : boolean
+  deactivate Check
+Auth --> C : boolean
+deactivate Auth
+alt Có quyền soạn đề cương của học phần
+  C -> IS : previewSyllabusCsv(courseId, version, effectiveFromTermId, file, chaptersFile)
+  activate IS
+    IS -> IS : prepareImport(courseId, version, file, chaptersFile)
+    activate IS
+      IS -> CR : existsById(courseId)
+      activate CR
+      CR --> IS : boolean
+      deactivate CR
+      break Học phần không tồn tại
+        IS --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+      break Mã phiên bản trống
+        IS --> C : BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+      end
+      IS -> P : parse(file, chaptersFile)
+      activate P
+        P -> P : readImportInputs(file, chaptersFile)
+        activate P
+          break Tệp CLO trống
+            P --> IS : BusinessRuleViolationException
+            IS --> C : BusinessRuleViolationException
+            C -> E : handleBusinessRuleViolation(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 422 · ErrorResponse
+          end
+          P -> P : isLegacyXls(fileName)
+          activate P
+          P --> P : boolean
+          deactivate P
+          opt Tệp đề cương hoặc tệp chương là .xls
+            P -> Files : toCsvBytes(file hoặc chaptersFile)
+            activate Files
+            Files --> P : byte[]
+            deactivate Files
+            break Định dạng Excel cũ bị từ chối
+              P --> IS : AppException
+              IS --> C : AppException
+              C -> E : handleAppException(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 400 · ErrorResponse
+            end
+          end
+          P -> Files : isXlsx(fileName)
+          activate Files
+          Files --> P : boolean
+          deactivate Files
+          alt Nhập một tệp .xlsx
+            break Gửi thêm tệp chương khi đã chọn Excel
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            break Không đọc được tệp hoặc nội dung Excel không hợp lệ
+              P --> IS : AppException
+              IS --> C : AppException
+              C -> E : handleAppException(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 400 · ErrorResponse
+            end
+            P -> XL : getSheetNames(bytes)
+            activate XL
+            XL --> P : List<String>
+            deactivate XL
+            break Thiếu sheet CLOs hoặc Chapters
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            P -> XL : toCsvBySheetName(bytes, SHEET_CLOS)
+            activate XL
+            XL --> P : byte[]
+            deactivate XL
+            P -> CSV : readBytes(csv)
+            activate CSV
+              loop Dòng tiêu đề và các dòng dữ liệu
+                CSV -> CSV : parseLine(line)
+                activate CSV
+                CSV --> CSV : List<String>
+                deactivate CSV
+              end
+            CSV --> P : CsvTextParser.ParsedCsv
+            deactivate CSV
+            P -> XL : toCsvBySheetName(bytes, SHEET_CHAPTERS)
+            activate XL
+            XL --> P : byte[]
+            deactivate XL
+            P -> CSV : readBytes(csv)
+            activate CSV
+              loop Dòng tiêu đề và các dòng dữ liệu
+                CSV -> CSV : parseLine(line)
+                activate CSV
+                CSV --> CSV : List<String>
+                deactivate CSV
+              end
+            CSV --> P : CsvTextParser.ParsedCsv
+            deactivate CSV
+          else Nhập hai tệp CSV
+            break Thiếu tệp chương
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            P -> Files : isXlsx(chaptersFile.getOriginalFilename())
+            activate Files
+            Files --> P : boolean
+            deactivate Files
+            break Tệp chương phải là CSV
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            P -> CSV : read(file)
+            activate CSV
+              CSV -> Files : toCsvBytes(file)
+              activate Files
+                opt Tệp .xlsx
+                  Files -> XL : toCsv(content)
+                  activate XL
+                  XL --> Files : byte[]
+                  deactivate XL
+                end
+              Files --> CSV : byte[]
+              deactivate Files
+              CSV -> CSV : readBytes(csv)
+              activate CSV
+                loop Dòng tiêu đề và các dòng dữ liệu
+                  CSV -> CSV : parseLine(line)
+                  activate CSV
+                  CSV --> CSV : List<String>
+                  deactivate CSV
+                end
+              CSV --> CSV : CsvTextParser.ParsedCsv
+              deactivate CSV
+            CSV --> P : CsvTextParser.ParsedCsv
+            deactivate CSV
+            P -> CSV : read(chaptersFile)
+            activate CSV
+              CSV -> Files : toCsvBytes(chaptersFile)
+              activate Files
+                opt Tệp .xlsx
+                  Files -> XL : toCsv(content)
+                  activate XL
+                  XL --> Files : byte[]
+                  deactivate XL
+                end
+              Files --> CSV : byte[]
+              deactivate Files
+              CSV -> CSV : readBytes(csv)
+              activate CSV
+                loop Dòng tiêu đề và các dòng dữ liệu
+                  CSV -> CSV : parseLine(line)
+                  activate CSV
+                  CSV --> CSV : List<String>
+                  deactivate CSV
+                end
+              CSV --> CSV : CsvTextParser.ParsedCsv
+              deactivate CSV
+            CSV --> P : CsvTextParser.ParsedCsv
+            deactivate CSV
+          end
+        P --> P : ParsedPair
+        deactivate P
+        P -> P : parseSyllabusData(pair)
+        activate P
+          P -> CSV : requireColumns(closCsv.headerIndex(), "cloCode", "bloomLevel", "defaultPassThreshold")
+          activate CSV
+            break Thiếu cột bắt buộc của CLO
+              CSV --> P : BusinessRuleViolationException
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+          deactivate CSV
+          loop Mỗi dòng CLO
+            P -> CSV : cell(closCsv.headerIndex(), row, "cloCode")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            break Mã CLO trống hoặc trùng khi so không phân biệt hoa thường
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            P -> CSV : cell(closCsv.headerIndex(), row, "bloomLevel")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            P -> CSV : parseIntOrDefault(rawBloom, 0)
+            activate CSV
+            CSV --> P : int
+            deactivate CSV
+            break Mức Bloom ngoài 1–6
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            P -> CSV : cell(closCsv.headerIndex(), row, "defaultPassThreshold")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            P -> P : parseUnitDoubleInContext(pair.cloPrefix(), raw, "defaultPassThreshold", rowNum)
+            activate P
+              P -> CSV : parseUnitDouble(raw, fieldLabel, rowNum)
+              activate CSV
+                break Ngưỡng đạt nằm ngoài (0, 1] hoặc không phải số
+                  CSV --> P : BusinessRuleViolationException
+                  P --> IS : BusinessRuleViolationException
+                  IS --> C : BusinessRuleViolationException
+                  C -> E : handleBusinessRuleViolation(ex, request)
+                  activate E
+                  E --> C : ResponseEntity<ErrorResponse>
+                  deactivate E
+                  C --> Client : HTTP 422 · ErrorResponse
+                end
+              CSV --> P : double
+              deactivate CSV
+            P --> P : double
+            deactivate P
+            P -> CSV : cell(closCsv.headerIndex(), row, "cloDescription")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+          end
+          P -> CSV : requireColumns(chaptersCsv.headerIndex(), "code", "title", "cloCodes")
+          activate CSV
+            break Thiếu cột bắt buộc của chương
+              CSV --> P : BusinessRuleViolationException
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+          deactivate CSV
+          loop Mỗi dòng chương
+            P -> CSV : cell(chaptersCsv.headerIndex(), row, "code")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            P -> CSV : cell(chaptersCsv.headerIndex(), row, "title")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            break Mã chương sai hoặc trùng, tên chương trống hoặc quá dài
+              P --> IS : BusinessRuleViolationException
+              IS --> C : BusinessRuleViolationException
+              C -> E : handleBusinessRuleViolation(ex, request)
+              activate E
+              E --> C : ResponseEntity<ErrorResponse>
+              deactivate E
+              C --> Client : HTTP 422 · ErrorResponse
+            end
+            opt Có cột mô tả
+              P -> CSV : cell(chaptersCsv.headerIndex(), row, "description")
+              activate CSV
+              CSV --> P : String
+              deactivate CSV
+              P -> P : normalizeOptional(raw)
+              activate P
+              P --> P : String hoặc null
+              deactivate P
+              break Mô tả chương quá dài
+                P --> IS : BusinessRuleViolationException
+                IS --> C : BusinessRuleViolationException
+                C -> E : handleBusinessRuleViolation(ex, request)
+                activate E
+                E --> C : ResponseEntity<ErrorResponse>
+                deactivate E
+                C --> Client : HTTP 422 · ErrorResponse
+              end
+            end
+            P -> CSV : cell(chaptersCsv.headerIndex(), row, "cloCodes")
+            activate CSV
+            CSV --> P : String
+            deactivate CSV
+            P -> P : resolveAndValidateChapterClos(prefix, rowNum, code, rawCloCodes, closByUpper)
+            activate P
+              break Chương chưa có CLO hoặc tham chiếu mã CLO không tồn tại
+                P --> IS : BusinessRuleViolationException
+                IS --> C : BusinessRuleViolationException
+                C -> E : handleBusinessRuleViolation(ex, request)
+                activate E
+                E --> C : ResponseEntity<ErrorResponse>
+                deactivate E
+                C --> Client : HTTP 422 · ErrorResponse
+              end
+            P --> P : List<String>
+            deactivate P
+          end
+          break Còn CLO chưa được gán vào chương nào
+            P --> IS : BusinessRuleViolationException
+            IS --> C : BusinessRuleViolationException
+            C -> E : handleBusinessRuleViolation(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 422 · ErrorResponse
+          end
+        P --> P : ParsedSyllabusData
+        deactivate P
+      P --> IS : ParsedSyllabusData
+      deactivate P
+      IS -> YR : findByCourseIdAndVersion(courseId, trimmedVersion)
+      activate YR
+      YR --> IS : Optional<Syllabus>
+      deactivate YR
+      break Đề cương cùng mã đã lưu trữ
+        IS --> C : BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+      end
+      IS -> IS : captureExistingCloCodeMap(existingSyllabusOpt)
+      activate IS
+        opt Có đề cương cùng mã
+          IS -> LR : findBySyllabusIdOrderByCodeAsc(existingSyllabus.getId())
+          activate LR
+          LR --> IS : List<Clo>
+          deactivate LR
+        end
+      IS --> IS : Map<String, String>
+      deactivate IS
+      opt Có đề cương cùng mã
+        IS -> MR : findBySyllabusId(existingSyllabus.getId())
+        activate MR
+        MR --> IS : List<CloPiLink>
+        deactivate MR
+      end
+      IS -> IS : ensureNoLinkedCloRemoved(existingLinks, previousCloCodeById, data.cloUpperCodes())
+      activate IS
+        break Tệp bỏ CLO đang có liên kết PI
+          IS --> C : BusinessRuleViolationException
+          C -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 422 · ErrorResponse
+        end
+      deactivate IS
+      opt Có đề cương cùng mã
+        IS -> HR : findBySyllabusIdOrderByCodeAsc(existingSyllabus.getId())
+        activate HR
+        HR --> IS : List<SyllabusChapter>
+        deactivate HR
+      end
+      IS -> IS : findRemovedChaptersAndGuardAssessments(existingSyllabusOpt, existingChapters, data.chapterUpperCodes())
+      activate IS
+        opt Có chương sẽ bị bỏ
+          IS -> AR : findBySyllabusId(existingSyllabus.getId())
+          activate AR
+          AR --> IS : List<Assessment>
+          deactivate AR
+          break Chương bị bỏ đang được bài đánh giá tham chiếu
+            IS --> C : BusinessRuleViolationException
+            C -> E : handleBusinessRuleViolation(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 422 · ErrorResponse
+          end
+        end
+      IS --> IS : List<SyllabusChapter>
+      deactivate IS
+    IS --> IS : PreparedSyllabusImport
+    deactivate IS
+
+    IS -> LS : toEnrichedResponses(prepared.existingLinks(), piRepository, cloPiLinkMapper)
+    activate LS
+      opt Có liên kết
+        opt Có ID PI
+          LS -> IR : findAllById(piIds)
+          activate IR
+          IR --> LS : List<Pi>
+          deactivate IR
+        end
+        LS -> LM : toResponseList(links, piCodeById)
+        activate LM
+          loop Mỗi link
+            LM -> LM : toResponse(link, ...)
+            activate LM
+            LM --> LM : CloPiLinkResponse
+            deactivate LM
+          end
+        LM --> LS : List<CloPiLinkResponse>
+        deactivate LM
+      end
+    LS --> IS : List<CloPiLinkResponse>
+    deactivate LS
+  IS --> C : SyllabusCsvImportResponse
+  deactivate IS
+  C --> Client : HTTP 200 · SyllabusCsvImportResponse
+  activate Client
+  Client --> HUI : ISyllabusCsvImportResponse
+  deactivate Client
+else Bị từ chối quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

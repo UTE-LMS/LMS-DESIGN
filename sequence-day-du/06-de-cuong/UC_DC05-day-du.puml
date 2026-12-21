@@ -1,0 +1,190 @@
+@startuml
+!pragma teoz true
+title UC_DC05 · Xem liên kết CLO–PI [từ CloService] · Service giao diện và backend · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+participant "CloService" as Client
+control "CloPiLinkController" as MC
+control "CloPiLinkServiceImpl" as LS
+participant "ObjectIdUtils" as O
+participant "SyllabusRepository" as YR
+control "GlobalExceptionHandler" as E
+participant "CloPiLinkRepository" as MR
+participant "PiRepository" as IR
+control "CloPiLinkMapperImpl" as LM
+boundary "CloPiMatrixTableComponent" as UI
+participant "ProgramVersionRepository" as VR
+participant "CloRepository" as LR
+control "CloMapperImpl" as CM
+control "PiMapperImpl" as IM
+
+group Xem liên kết CLO–PI
+A -> UI : loadMatrix()
+activate UI
+UI -> Client : getCloPiLinks(syllabusId, programVersionId)
+activate Client
+Client --> UI : Observable<ICloPiLink[]>
+deactivate Client
+deactivate UI
+Client -> Client : getCloPiLinks(syllabusId, programVersionId)
+Client ->> MC : getLinks(syllabusId, programVersionId)
+activate MC
+note over Client, MC : GET /api/v1/syllabi/{syllabusId}/clo-pi-links
+MC -> LS : getLinks(syllabusId, programVersionId)
+activate LS
+  LS -> LS : requireSyllabus(syllabusId)
+  activate LS
+    LS -> O : requireValid(syllabusId, "syllabusId")
+    activate O
+    |||
+    deactivate O
+    LS -> YR : findById(syllabusId)
+    activate YR
+    YR --> LS : Optional<Syllabus>
+    deactivate YR
+    break Không tìm thấy đề cương
+      LS --> MC : ResourceNotFoundException
+      MC -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> MC : ResponseEntity<ErrorResponse>
+      deactivate E
+      MC --> Client : HTTP 404 · ErrorResponse
+    end
+  LS --> LS : Syllabus
+  deactivate LS
+  alt Có phiên bản CTĐT được yêu cầu
+    LS -> O : requireValid(cleanPvId, "programVersionId")
+    activate O
+    |||
+    deactivate O
+    LS -> MR : findBySyllabusIdAndProgramVersionId(syllabusId, cleanPvId)
+    activate MR
+    MR --> LS : List<CloPiLink>
+    deactivate MR
+  else Không gửi phiên bản CTĐT
+    LS -> MR : findBySyllabusId(syllabusId)
+    activate MR
+    MR --> LS : List<CloPiLink>
+    deactivate MR
+  end
+  LS -> LS : toEnrichedResponses(links, piRepository, cloPiLinkMapper)
+  activate LS
+    opt Có liên kết
+      opt Có ID PI
+        LS -> IR : findAllById(piIds)
+        activate IR
+        IR --> LS : List<Pi>
+        deactivate IR
+      end
+      LS -> LM : toResponseList(links, piCodeById)
+      activate LM
+        loop Mỗi link
+          LM -> LM : toResponse(link, ...)
+          activate LM
+          LM --> LM : CloPiLinkResponse
+          deactivate LM
+        end
+      LM --> LS : List<CloPiLinkResponse>
+      deactivate LM
+    end
+  LS --> LS : List<CloPiLinkResponse>
+  deactivate LS
+LS --> MC : List<CloPiLinkResponse>
+deactivate LS
+MC --> Client : HTTP 200 · List<CloPiLinkResponse>
+deactivate MC
+end
+
+group Xem ma trận CLO–PI
+UI -> UI : loadMatrix()
+activate UI
+  UI -> Client : getCloPiMatrix(syllabusId, pvId)
+  activate Client
+  Client --> UI : Observable<ICloPiMatrix>
+  deactivate Client
+deactivate UI
+Client ->> MC : getMatrix(syllabusId, programVersionId)
+activate MC
+note over Client, MC : GET /api/v1/syllabi/{syllabusId}/clo-pi-matrix
+MC -> LS : getMatrix(syllabusId, programVersionId)
+activate LS
+  LS -> LS : requireSyllabus(syllabusId)
+  activate LS
+    LS -> O : requireValid(syllabusId, "syllabusId")
+    activate O
+    |||
+    deactivate O
+    LS -> YR : findById(syllabusId)
+    activate YR
+    YR --> LS : Optional<Syllabus>
+    deactivate YR
+    break Không tìm thấy đề cương
+      LS --> MC : ResourceNotFoundException
+      MC -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> MC : ResponseEntity<ErrorResponse>
+      deactivate E
+      MC --> Client : HTTP 404 · ErrorResponse
+    end
+  LS --> LS : Syllabus
+  deactivate LS
+  LS -> O : requireValid(programVersionId, "programVersionId")
+  activate O
+  |||
+  deactivate O
+  LS -> VR : existsById(programVersionId)
+  activate VR
+  VR --> LS : boolean
+  deactivate VR
+  break Phiên bản CTĐT không tồn tại
+    LS --> MC : ResourceNotFoundException
+    MC -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> MC : ResponseEntity<ErrorResponse>
+    deactivate E
+    MC --> Client : HTTP 404 · ErrorResponse
+  end
+  LS -> LR : findBySyllabusIdOrderByCodeAsc(syllabusId)
+  activate LR
+  LR --> LS : List<Clo>
+  deactivate LR
+  LS -> IR : findByProgramVersionIdOrderByCodeAsc(programVersionId)
+  activate IR
+  IR --> LS : List<Pi>
+  deactivate IR
+  LS -> MR : findBySyllabusIdAndProgramVersionId(syllabusId, programVersionId)
+  activate MR
+  MR --> LS : List<CloPiLink>
+  deactivate MR
+  LS -> CM : toResponseList(clos)
+  activate CM
+    loop Mỗi clo
+      CM -> CM : toResponse(clo)
+      activate CM
+
+      CM --> CM : CloResponse
+      deactivate CM
+    end
+  CM --> LS : List<CloResponse>
+  deactivate CM
+  LS -> IM : toResponseList(pis)
+  activate IM
+    loop Mỗi pi
+      IM -> IM : toResponse(pi)
+      activate IM
+      IM --> IM : PiResponse
+      deactivate IM
+    end
+  IM --> LS : List<PiResponse>
+  deactivate IM
+
+LS --> MC : CloPiMatrixResponse
+deactivate LS
+MC --> Client : HTTP 200 · CloPiMatrixResponse
+deactivate MC
+activate Client
+Client --> UI : ICloPiMatrix
+deactivate Client
+end
+
+@enduml

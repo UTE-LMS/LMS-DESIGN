@@ -1,0 +1,212 @@
+@startuml
+!pragma teoz true
+title UC_HK01 · Xem học kỳ theo nhóm năm học [getGroupedTerms()] · Bản đầy đủ
+
+actor "Người dùng đã đăng nhập" as A
+boundary "ListCoursesComponent" as UI
+participant "TermService" as Client
+control "TermController" as C
+control "TermServiceImpl" as S
+participant "TermRepository" as R
+control "TermMapperImpl" as M
+boundary "AcademicYearTermSelectComponent" as UI2
+control "PageableValidationUtils" as P
+control "GlobalExceptionHandler" as E
+entity "PageResponse" as PG
+participant "academic-year-term-select.util" as Grouping
+participant "ObjectIdUtils" as O
+
+group Xem học kỳ theo nhóm năm học
+A -> UI : onTermStatusFilterChange(status)
+activate UI
+  UI -> UI : loadTerms()
+  activate UI
+    UI -> Client : getGroupedTerms(this.termSearch() || undefined, this.termStatusFilter() ?? undefined)
+    activate Client
+    Client --> UI : Observable<IAcademicYearGroup[]>
+    deactivate Client
+  deactivate UI
+deactivate UI
+Client ->> C : getTermsGrouped(search, status)
+activate C
+note over Client, C : GET /api/v1/terms/grouped
+opt isAuthenticated()
+  C -> S : getTermsGrouped(search, status)
+  activate S
+    S -> S : findFilteredTerms(search, null, status)
+    activate S
+      S -> R : findAllByOrderBySortOrderDesc()
+      activate R
+      R --> S : List<Term>
+      deactivate R
+      loop Mỗi kỳ qua bộ lọc năm và trạng thái khi có từ khóa
+        S -> S : containsIgnoreCase(t.getCode(), keyword)
+        activate S
+        S --> S : boolean
+        deactivate S
+        opt Mã học kỳ chưa khớp từ khóa
+          S -> S : containsIgnoreCase(t.getAcademicYear(), keyword)
+          activate S
+          S --> S : boolean
+          deactivate S
+        end
+      end
+    S --> S : List<Term>
+    deactivate S
+    loop Mỗi nhóm có năm học khác rỗng, sau khi sắp học kỳ theo số thứ tự rồi theo mã
+      S -> M : toResponseList(sortedTerms)
+      activate M
+        loop Mỗi học kỳ trong danh sách
+          M -> M : toResponse(term)
+          activate M
+          M --> M : TermResponse
+          deactivate M
+        end
+      M --> S : List<TermResponse>
+      deactivate M
+    end
+  S --> C : List<AcademicYearGroupResponse>
+  deactivate S
+  C --> Client : HTTP 200 · List<AcademicYearGroupResponse>
+  activate Client
+  Client --> UI : IAcademicYearGroup[]
+  deactivate Client
+end
+deactivate C
+end
+
+group Xem danh sách học kỳ phân trang
+A -> UI2 : onDropdownOpenChange(true)
+activate UI2
+  UI2 -> UI2 : loadGroups()
+  activate UI2
+    opt Cần nạp dữ liệu và chỉ có getTerms(...)
+      UI2 -> Client : getTerms(undefined, status, 0, 100)
+    activate Client
+    Client --> UI2 : Observable<IPagedResults<ITerm>>
+    deactivate Client
+  deactivate UI2
+deactivate UI2
+Client ->> C : getTerms(search, academicYear, status, page, size)
+activate C
+note over Client, C : GET /api/v1/terms
+opt isAuthenticated()
+  C -> S : getTerms(search, academicYear, status, page, size)
+  activate S
+    S -> P : validate(page, size)
+    activate P
+      opt page < 0 hoặc size ngoài [1, 100]
+
+        break Có lỗi phân trang
+          P --> S : PageableValidationException
+          S --> C : PageableValidationException
+          C -> E : handlePageableValidation(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 400 · ErrorResponse
+        end
+      end
+    deactivate P
+    S -> S : findFilteredTerms(search, academicYear, status)
+    activate S
+      S -> R : findAllByOrderBySortOrderDesc()
+      activate R
+      R --> S : List<Term>
+      deactivate R
+      loop Mỗi kỳ qua bộ lọc năm và trạng thái khi có từ khóa
+        S -> S : containsIgnoreCase(t.getCode(), keyword)
+        activate S
+        S --> S : boolean
+        deactivate S
+        opt Mã học kỳ chưa khớp từ khóa
+          S -> S : containsIgnoreCase(t.getAcademicYear(), keyword)
+          activate S
+          S --> S : boolean
+          deactivate S
+        end
+      end
+    S --> S : List<Term>
+    deactivate S
+    S -> PG : slice(filtered, page, size, termMapper::toResponseList)
+    activate PG
+      PG -> P : validate(page, size)
+      activate P
+      |||
+      deactivate P
+      PG -> M : toResponseList(pageItems)
+      activate M
+        loop Mỗi học kỳ trong danh sách
+          M -> M : toResponse(term)
+          activate M
+          M --> M : TermResponse
+          deactivate M
+        end
+      M --> PG : List<TermResponse>
+      deactivate M
+      PG -> PG : of(mappedItems, page, size, total)
+      activate PG
+      PG --> PG : PageResponse<TermResponse>
+      deactivate PG
+    PG --> S : PageResponse<TermResponse>
+    deactivate PG
+  S --> C : PageResponse<TermResponse>
+  deactivate S
+  C --> Client : HTTP 200 · PageResponse<TermResponse>
+  activate Client
+  Client --> UI2 : IPagedResults<ITerm>
+  deactivate Client
+  activate UI2
+    UI2 -> Grouping : groupTermsByAcademicYear(res.content ?? [])
+    activate Grouping
+    Grouping --> UI2 : IAcademicYearGroup[]
+    deactivate Grouping
+  deactivate UI2
+end
+deactivate C
+end
+end
+
+group Xem một học kỳ
+Client -> Client : getTermById(id)
+activate Client
+Client --> Client : Observable<ITerm>
+deactivate Client
+Client ->> C : getTerm(id)
+activate C
+note over Client, C : GET /api/v1/terms/{id}
+opt isAuthenticated()
+  C -> S : getTerm(id)
+  activate S
+    S -> S : requireTerm(id)
+    activate S
+      S -> O : requireValid(id, "termId")
+      activate O
+      |||
+      deactivate O
+      S -> R : findById(id)
+      activate R
+      R --> S : Optional<Term>
+      deactivate R
+      break Không tìm thấy học kỳ
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+    S --> S : Term
+    deactivate S
+    S -> M : toResponse(term)
+    activate M
+    M --> S : TermResponse
+    deactivate M
+  S --> C : TermResponse
+  deactivate S
+  C --> Client : HTTP 200 · TermResponse
+end
+deactivate C
+end
+
+@enduml

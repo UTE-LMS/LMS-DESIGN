@@ -1,0 +1,195 @@
+@startuml
+!pragma teoz true
+title UC_CT08 · Tra cứu PLO và PI [getPis()] · Bản đầy đủ
+
+actor "Người dùng đã đăng nhập" as A
+boundary "DetailCurriculumVersionComponent" as UI
+participant "PloPiService" as Client
+control "PiController" as C
+control "PiServiceImpl" as B1
+participant "ObjectIdUtils" as Obj
+participant "ProgramVersionRepository" as VR
+participant "PiRepository" as IR
+participant "PiMapperImpl" as IM
+control "PloController" as C2
+control "PloServiceImpl" as B12
+participant "PloRepository" as LR
+participant "PloMapperImpl" as LM
+
+group Tra cứu PLO và PI
+A -> UI : loadData()
+activate UI
+UI -> Client : getPis(vId)
+activate Client
+Client --> UI : Observable<IPi[]>
+deactivate Client
+deactivate UI
+Client ->> C : getPis(programVersionId)
+activate C
+note over Client, C : GET /api/v1/program-versions/{programVersionId}/pis
+C -> B1 : getPis(programVersionId)
+activate B1
+B1 -> B1 : requireDraftableVersion(programVersionId, false)
+activate B1
+  B1 -> Obj : requireValid(programVersionId, "programVersionId")
+  activate Obj
+  |||
+  deactivate Obj
+  B1 -> VR : findById(programVersionId)
+  activate VR
+  VR --> B1 : Optional<ProgramVersion>
+  deactivate VR
+B1 --> B1 : ProgramVersion
+deactivate B1
+B1 -> IR : findByProgramVersionIdOrderByCodeAsc(programVersionId)
+activate IR
+IR --> B1 : List<Pi>
+deactivate IR
+B1 -> IM : toResponseList(pis)
+activate IM
+  loop Mỗi pi trong danh sách
+    IM -> IM : toResponse(pi)
+    activate IM
+    IM --> IM : PiResponse
+    deactivate IM
+  end
+IM --> B1 : List<PiResponse>
+deactivate IM
+B1 --> C : List<PiResponse>
+deactivate B1
+C --> Client : HTTP 200 · List<PiResponse>
+deactivate C
+activate Client
+Client --> UI : IPi[]
+deactivate Client
+end
+
+group Tra cứu PLO và PI
+A -> UI : loadData()
+activate UI
+UI -> Client : getPlos(vId)
+activate Client
+Client --> UI : Observable<IPlo[]>
+deactivate Client
+deactivate UI
+Client ->> C2 : getPlos(programVersionId)
+activate C2
+note over Client, C2 : GET /api/v1/program-versions/{programVersionId}/plos
+C2 -> B12 : getPlos(programVersionId)
+activate B12
+B12 -> B12 : requireDraftableVersion(programVersionId, false)
+activate B12
+  B12 -> Obj : requireValid(programVersionId, "programVersionId")
+  activate Obj
+  |||
+  deactivate Obj
+  B12 -> VR : findById(programVersionId)
+  activate VR
+  VR --> B12 : Optional<ProgramVersion>
+  deactivate VR
+B12 --> B12 : ProgramVersion
+deactivate B12
+B12 -> LR : findByProgramVersionIdOrderByCodeAsc(programVersionId)
+activate LR
+LR --> B12 : List<Plo>
+deactivate LR
+B12 -> LM : toResponseList(plos)
+activate LM
+  loop Mỗi plo trong danh sách
+    LM -> LM : toResponse(plo)
+    activate LM
+    LM --> LM : PloResponse
+    deactivate LM
+  end
+LM --> B12 : List<PloResponse>
+deactivate LM
+B12 --> C2 : List<PloResponse>
+deactivate B12
+C2 --> Client : HTTP 200 · List<PloResponse>
+deactivate C2
+activate Client
+Client --> UI : IPlo[]
+deactivate Client
+end
+
+group Tra cứu PLO và PI
+Client ->> C : getPi(programVersionId, id)
+activate C
+note over Client, C : GET /api/v1/program-versions/{programVersionId}/pis/{id}
+C -> B1 : getPi(programVersionId, id)
+activate B1
+B1 -> B1 : requireDraftableVersion(programVersionId, false)
+activate B1
+  B1 -> Obj : requireValid(programVersionId, "programVersionId")
+  activate Obj
+  |||
+  deactivate Obj
+  B1 -> VR : findById(programVersionId)
+  activate VR
+  VR --> B1 : Optional<ProgramVersion>
+  deactivate VR
+B1 --> B1 : ProgramVersion
+deactivate B1
+B1 -> B1 : requirePi(programVersionId, id)
+activate B1
+  B1 -> Obj : requireValid(id, "id")
+  activate Obj
+  |||
+  deactivate Obj
+  B1 -> IR : findByIdAndProgramVersionId(id, programVersionId)
+  activate IR
+  IR --> B1 : Optional<Pi>
+  deactivate IR
+B1 --> B1 : Pi
+deactivate B1
+B1 -> IM : toResponse(pi)
+activate IM
+IM --> B1 : PiResponse
+deactivate IM
+B1 --> C : PiResponse
+deactivate B1
+C --> Client : HTTP 200 · PiResponse
+deactivate C
+end
+
+group Tra cứu PLO và PI
+Client ->> C2 : getPlo(programVersionId, id)
+activate C2
+note over Client, C2 : GET /api/v1/program-versions/{programVersionId}/plos/{id}
+C2 -> B12 : getPlo(programVersionId, id)
+activate B12
+B12 -> B12 : requireDraftableVersion(programVersionId, false)
+activate B12
+  B12 -> Obj : requireValid(programVersionId, "programVersionId")
+  activate Obj
+  |||
+  deactivate Obj
+  B12 -> VR : findById(programVersionId)
+  activate VR
+  VR --> B12 : Optional<ProgramVersion>
+  deactivate VR
+B12 --> B12 : ProgramVersion
+deactivate B12
+B12 -> B12 : requirePlo(programVersionId, id)
+activate B12
+  B12 -> Obj : requireValid(id, "id")
+  activate Obj
+  |||
+  deactivate Obj
+  B12 -> LR : findByIdAndProgramVersionId(id, programVersionId)
+  activate LR
+  LR --> B12 : Optional<Plo>
+  deactivate LR
+B12 --> B12 : Plo
+deactivate B12
+B12 -> LM : toResponse(plo)
+activate LM
+LM --> B12 : PloResponse
+deactivate LM
+B12 --> C2 : PloResponse
+deactivate B12
+C2 --> Client : HTTP 200 · PloResponse
+deactivate C2
+end
+
+@enduml

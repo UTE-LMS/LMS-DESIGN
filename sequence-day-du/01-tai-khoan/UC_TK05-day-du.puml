@@ -1,0 +1,172 @@
+@startuml
+!pragma teoz true
+title UC_TK05 · Đổi mật khẩu · Bản đầy đủ
+
+actor "Người dùng đã đăng nhập" as A
+boundary "ChangePasswordFormComponent" as UI
+control "FormValidatorService" as F
+participant "AuthService" as Client
+control "AuthController" as C
+control "AuthServiceImpl" as S
+participant "UserRepository" as R
+entity "user: User" as U
+control "AuditServiceImpl" as Audit
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+boundary "ChangePasswordComponent" as Page
+
+group Đổi mật khẩu
+A -> UI : onSubmit()
+activate UI
+alt this.form.invalid
+  UI -> F : validateAllFormFields(this.form)
+  activate F
+  |||
+  deactivate F
+  |||
+  deactivate UI
+else Biểu mẫu hợp lệ
+  UI -> Client : changePassword({ currentPassword: raw.currentPassword, newPassword: raw.newPassword })
+  activate UI
+  activate Client
+  Client --> UI : Observable<ILoginResponse>
+  deactivate Client
+  deactivate UI
+  Client ->> C : changePassword(principal, request, httpRequest)
+  activate C
+  note over Client, C : POST /api/v1/auth/change-password
+  C -> S : changePassword(principal, request, httpRequest)
+  activate S
+  S -> R : findById(principal.getId())
+  activate R
+  R --> S : Optional<User>
+  deactivate R
+  alt Không tìm thấy tài khoản
+    S --> C : throw BadCredentialsException
+    deactivate S
+    C --> Client : HTTP 401 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> UI : err: HttpErrorResponse
+    deactivate Client
+  else Tìm thấy tài khoản
+    activate C
+    activate S
+    |||
+    alt Mật khẩu hiện tại không khớp
+      S --> C : throw BusinessRuleViolationException
+      deactivate S
+      C --> Client : HTTP 422 · ErrorResponse
+      deactivate C
+      activate Client
+      Client --> UI : err: HttpErrorResponse
+      deactivate Client
+    else Mật khẩu hiện tại đúng
+      activate C
+      activate S
+      |||
+      alt Mật khẩu mới trùng mật khẩu đang dùng
+        S --> C : throw BusinessRuleViolationException
+        deactivate S
+        C --> Client : HTTP 422 · ErrorResponse
+        deactivate C
+        activate Client
+        Client --> UI : err: HttpErrorResponse
+        deactivate Client
+      else Mật khẩu mới khác mật khẩu đang dùng
+        activate C
+        activate S
+        |||
+        S -> U : setPasswordHash(...)
+        activate U
+        |||
+        deactivate U
+        S -> U : setMustChangePassword(false)
+        activate U
+        |||
+        deactivate U
+        S -> U : setTokenVersion(user.getTokenVersion() + 1)
+        activate U
+        |||
+        deactivate U
+        S -> U : setUpdatedAt(now)
+        activate U
+        |||
+        deactivate U
+        S -> R : save(user)
+        activate R
+        R --> S : User
+        deactivate R
+        S -> S : resolveClientIp(httpRequest)
+        activate S
+        S --> S : String
+        deactivate S
+        S -> Audit : record(AuditAction.UPDATE, auditEntity, ..., "Người dùng tự đổi mật khẩu", user.getId(), ...)
+        activate Audit
+          Audit -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+          activate AuditMapper
+            AuditMapper -> AuditMapper : sanitize(before)
+            activate AuditMapper
+            AuditMapper --> AuditMapper : sanitizedBefore: Object
+            deactivate AuditMapper
+            AuditMapper -> AuditMapper : sanitize(after)
+            activate AuditMapper
+            AuditMapper --> AuditMapper : sanitizedAfter: Object
+            deactivate AuditMapper
+          AuditMapper --> Audit : auditLog: AuditLog
+          deactivate AuditMapper
+          Audit -> Audit : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+          activate Audit
+          Audit --> Audit : String
+          deactivate Audit
+          Audit -> AuditDoc : setFacultyId(...)
+          activate AuditDoc
+          |||
+          deactivate AuditDoc
+          Audit -> AuditRepo : save(auditLog)
+          activate AuditRepo
+          AuditRepo --> Audit : saved: AuditLog
+          deactivate AuditRepo
+        deactivate Audit
+        S -> S : issueLoginResponse(user)
+        activate S
+          S -> S : toProfileResponse(user)
+          activate S
+          S --> S : UserProfileResponse
+          deactivate S
+        S --> S : LoginResponse
+        deactivate S
+        S --> C : LoginResponse
+        deactivate S
+        C --> Client : HTTP 200 · LoginResponse
+        deactivate C
+        activate Client
+        Client -> Client : startSession(res)
+        activate Client
+          Client -> Client : setToken(res.accessToken)
+          activate Client
+          |||
+          deactivate Client
+          Client -> Client : setAuthData(...)
+          activate Client
+          |||
+          deactivate Client
+        |||
+        deactivate Client
+        Client --> UI : res: ILoginResponse
+        deactivate Client
+        activate UI
+        UI -> Page : onChanged()
+        activate Page
+        |||
+        deactivate Page
+        |||
+        deactivate UI
+      end
+    end
+  end
+end
+end
+
+@enduml

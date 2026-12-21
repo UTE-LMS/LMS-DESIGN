@@ -1,0 +1,1014 @@
+@startuml
+!pragma teoz true
+title UC_BDG10 · Nhập ma trận câu hỏi và CLO từ tệp [getAssessmentImportTemplate()] · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "AssessmentImportModalComponent" as UI
+participant "AssessmentService" as Client
+control "AssessmentController" as C
+control "AssessmentImportServiceImpl" as B1
+participant "SyllabusRepository" as Syll
+participant "CloRepository" as Clo
+control "AssessmentChapterCoverageEvaluator" as Ch
+participant "SyllabusChapterRepository" as ChRepo
+control "AssessmentImportParser" as Imp
+control "XlsxCsvConverter" as TemplateXlsx
+participant "AssessmentScoreTemplate" as TemplateDto
+control "ImportTemplateResponses" as Resp
+participant "AssessmentRepository" as R
+control "CsvTextParser" as ParseCsv
+control "ImportFiles" as FileInput
+participant "AssessmentImportParser.ItemBuilder" as ParseItemBuilder
+control "AssessmentItemValidator" as V
+control "AssessmentMapperImpl" as M
+control "AssessmentCoverageCalculator" as Cov
+entity "assessment: Assessment" as U
+control "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+participant "AssessmentResponse" as AssessmentDto
+
+group Nhập ma trận câu hỏi và CLO từ tệp
+A -> UI : downloadTemplate(format, part)
+activate UI
+UI -> Client : downloadImportTemplate(sylId, format, selectedChapterIds.length > 0 ? selectedChapterIds : undefined, part)
+activate Client
+Client --> UI : Observable<Blob>
+deactivate Client
+deactivate UI
+Client ->> C : getAssessmentImportTemplate(syllabusId, format, chapterIds, part)
+activate C
+note over Client, C : GET /api/v1/syllabi/{syllabusId}/assessments/import-template
+alt normalized == "xlsx"
+  C -> B1 : generateImportTemplateXlsx(syllabusId, chapterIds)
+  activate B1
+  B1 -> B1 : resolveTemplateClos(syllabusId, chapterIds)
+  activate B1
+    B1 -> B1 : requireSyllabus(syllabusId)
+    activate B1
+      B1 -> Syll : existsById(syllabusId)
+      activate Syll
+      Syll --> B1 : boolean
+      deactivate Syll
+    |||
+    deactivate B1
+    B1 -> Clo : findBySyllabusIdOrderByCodeAsc(syllabusId)
+    activate Clo
+    Clo --> B1 : allClos: List<Clo>
+    deactivate Clo
+    opt chapterIds != null && chapterIds không trống
+      B1 -> Ch : validateChapterIds(syllabusId, chapterIds)
+      activate Ch
+        opt Danh sách chương đã chuẩn hóa có dữ liệu
+          Ch -> ChRepo : findAllById(unique)
+          activate ChRepo
+          ChRepo --> Ch : List<SyllabusChapter>
+          deactivate ChRepo
+        end
+      Ch --> B1 : validChapterIds: List<String>
+      deactivate Ch
+      B1 -> ChRepo : findAllById(validChapterIds)
+      activate ChRepo
+      ChRepo --> B1 : List<SyllabusChapter>
+      deactivate ChRepo
+    end
+  B1 --> B1 : templateClos: List<Clo>
+  deactivate B1
+  B1 -> Imp : buildXlsxTemplate(templateClos)
+  activate Imp
+    Imp -> Imp : buildItemsTemplateBody(templateClos)
+    activate Imp
+    Imp --> Imp : String
+    deactivate Imp
+    Imp -> Imp : buildCloWeightsTemplateBody(templateClos)
+    activate Imp
+    Imp --> Imp : String
+    deactivate Imp
+    Imp -> TemplateXlsx : fromMultiSheetCsv(sheets)
+    activate TemplateXlsx
+    TemplateXlsx --> Imp : byte[]
+    deactivate TemplateXlsx
+    Imp -> TemplateDto : AssessmentScoreTemplate("assessment-matrix-template.xlsx", ...)
+    activate TemplateDto
+    TemplateDto --> Imp : AssessmentScoreTemplate
+    deactivate TemplateDto
+  Imp --> B1 : AssessmentScoreTemplate
+  deactivate Imp
+  B1 --> C : xlsx: AssessmentScoreTemplate
+  deactivate B1
+  C --> Client : HTTP 200 · byte[]
+  activate Client
+  Client --> UI : Blob
+  deactivate Client
+else normalized == "csv"
+  C -> B1 : generateImportTemplateCsv(syllabusId, chapterIds, part)
+  activate B1
+  B1 -> B1 : resolveTemplateClos(syllabusId, chapterIds)
+  activate B1
+    B1 -> B1 : requireSyllabus(syllabusId)
+    activate B1
+      B1 -> Syll : existsById(syllabusId)
+      activate Syll
+      Syll --> B1 : boolean
+      deactivate Syll
+    |||
+    deactivate B1
+    B1 -> Clo : findBySyllabusIdOrderByCodeAsc(syllabusId)
+    activate Clo
+    Clo --> B1 : allClos: List<Clo>
+    deactivate Clo
+    opt chapterIds != null && chapterIds không trống
+      B1 -> Ch : validateChapterIds(syllabusId, chapterIds)
+      activate Ch
+        opt Danh sách chương đã chuẩn hóa có dữ liệu
+          Ch -> ChRepo : findAllById(unique)
+          activate ChRepo
+          ChRepo --> Ch : List<SyllabusChapter>
+          deactivate ChRepo
+        end
+      Ch --> B1 : validChapterIds: List<String>
+      deactivate Ch
+      B1 -> ChRepo : findAllById(validChapterIds)
+      activate ChRepo
+      ChRepo --> B1 : List<SyllabusChapter>
+      deactivate ChRepo
+    end
+  B1 --> B1 : templateClos: List<Clo>
+  deactivate B1
+  B1 -> Imp : buildCsvTemplate(templateClos, part)
+  activate Imp
+    alt normalizedPart = "items"
+      Imp -> Imp : buildItemsTemplateBody(templateClos)
+      activate Imp
+      Imp --> Imp : String
+      deactivate Imp
+      Imp -> TemplateDto : AssessmentScoreTemplate("assessment-items-template.csv", ...)
+      activate TemplateDto
+      TemplateDto --> Imp : AssessmentScoreTemplate
+      deactivate TemplateDto
+    else normalizedPart = "cloweights"
+      Imp -> Imp : buildCloWeightsTemplateBody(templateClos)
+      activate Imp
+      Imp --> Imp : String
+      deactivate Imp
+      Imp -> TemplateDto : AssessmentScoreTemplate("assessment-clo-weights-template.csv", ...)
+      activate TemplateDto
+      TemplateDto --> Imp : AssessmentScoreTemplate
+      deactivate TemplateDto
+    end
+  Imp --> B1 : AssessmentScoreTemplate
+  deactivate Imp
+  B1 --> C : template: AssessmentScoreTemplate
+  deactivate B1
+  C -> Resp : of(template, "csv")
+  activate Resp
+    opt normalized == "xlsx"
+      Resp -> TemplateXlsx : fromCsv(content)
+      activate TemplateXlsx
+      TemplateXlsx --> Resp : byte[]
+      deactivate TemplateXlsx
+      Resp -> Resp : withExtension(fileName, ImportFiles.XLSX_EXTENSION)
+      activate Resp
+      Resp --> Resp : String
+      deactivate Resp
+    end
+  Resp --> C : ResponseEntity<byte[]>
+  deactivate Resp
+  C --> Client : HTTP 200 · byte[]
+  activate Client
+  Client --> UI : Blob
+  deactivate Client
+else Định dạng khác CSV và XLSX
+  C --> Client : HTTP 400 · ErrorResponse
+  activate Client
+  Client --> UI : err: HttpErrorResponse
+  deactivate Client
+end
+deactivate C
+end
+
+group Nhập ma trận câu hỏi và CLO từ tệp
+A -> UI : confirmSave()
+activate UI
+UI -> UI : buildSaveObservable(file)
+activate UI
+UI -> Client : importItems(aid, file, chapterIds.length > 0 ? chapterIds : undefined, cloWeightsFile)
+activate Client
+Client --> UI : Observable<IAssessment>
+deactivate Client
+deactivate UI
+|||
+deactivate UI
+Client ->> C : importItemsIntoAssessment(id, chapterIds, file, cloWeightsFile)
+activate C
+note over Client, C : POST /api/v1/assessments/{id}/items/import
+C -> B1 : importItemsIntoAssessment(id, chapterIds, file, cloWeightsFile)
+activate B1
+B1 -> B1 : requireEditableAssessment(assessmentId)
+activate B1
+  B1 -> R : findById(assessmentId)
+  activate R
+  R --> B1 : Optional<Assessment>
+  deactivate R
+B1 --> B1 : assessment: Assessment
+deactivate B1
+B1 -> B1 : parseAndValidate(assessment.getSyllabusId(), assessment.getSectionId(), assessment.getId(), ...)
+activate B1
+  B1 -> B1 : loadCloMapByCode(syllabusId)
+  activate B1
+    B1 -> Clo : findBySyllabusIdOrderByCodeAsc(syllabusId)
+    activate Clo
+    Clo --> B1 : List<Clo>
+    deactivate Clo
+  B1 --> B1 : cloByUpperCode: Map<String, Clo>
+  deactivate B1
+  B1 -> Imp : parseItemsAndWeights(cloByUpperCode, file, cloWeightsFile)
+  activate Imp
+    Imp -> Imp : readSheets(file, cloWeightsFile)
+    activate Imp
+      alt Tên tệp kết thúc bằng .xlsx
+        Imp -> TemplateXlsx : getSheetNames(rawBytes)
+        activate TemplateXlsx
+        TemplateXlsx --> Imp : sheetNames: List<String>
+        deactivate TemplateXlsx
+        alt Số trang tính > 1 và đủ hai trang tính
+          Imp -> TemplateXlsx : toCsvBySheetName(rawBytes, SHEET_ITEMS)
+          activate TemplateXlsx
+          TemplateXlsx --> Imp : byte[]
+          deactivate TemplateXlsx
+          Imp -> ParseCsv : readBytes(...)
+          activate ParseCsv
+          ParseCsv --> Imp : ParsedCsv
+          deactivate ParseCsv
+          Imp -> TemplateXlsx : toCsvBySheetName(rawBytes, SHEET_CLO_WEIGHTS)
+          activate TemplateXlsx
+          TemplateXlsx --> Imp : byte[]
+          deactivate TemplateXlsx
+          Imp -> ParseCsv : readBytes(...)
+          activate ParseCsv
+          ParseCsv --> Imp : ParsedCsv
+          deactivate ParseCsv
+        else Tệp có một trang tính
+          Imp -> ParseCsv : read(file)
+          activate ParseCsv
+            ParseCsv -> FileInput : toCsvBytes(file)
+            activate FileInput
+              FileInput -> FileInput : toCsvBytes(file.getOriginalFilename(), file.getBytes())
+              activate FileInput
+                opt Tệp .xlsx hợp lệ
+                  FileInput -> TemplateXlsx : toCsv(content)
+                  activate TemplateXlsx
+                  TemplateXlsx --> FileInput : byte[]
+                  deactivate TemplateXlsx
+                end
+              FileInput --> FileInput : byte[]
+              deactivate FileInput
+            FileInput --> ParseCsv : byte[]
+            deactivate FileInput
+            ParseCsv -> ParseCsv : readBytes(csv)
+            activate ParseCsv
+            ParseCsv --> ParseCsv : ParsedCsv
+            deactivate ParseCsv
+          ParseCsv --> Imp : ParsedCsv
+          deactivate ParseCsv
+        end
+      else Tệp ma trận dạng CSV
+        Imp -> ParseCsv : read(file)
+        activate ParseCsv
+          ParseCsv -> FileInput : toCsvBytes(file)
+          activate FileInput
+            FileInput -> FileInput : toCsvBytes(file.getOriginalFilename(), file.getBytes())
+            activate FileInput
+              opt Tệp .xlsx hợp lệ
+                FileInput -> TemplateXlsx : toCsv(content)
+                activate TemplateXlsx
+                TemplateXlsx --> FileInput : byte[]
+                deactivate TemplateXlsx
+              end
+            FileInput --> FileInput : byte[]
+            deactivate FileInput
+          FileInput --> ParseCsv : byte[]
+          deactivate FileInput
+          ParseCsv -> ParseCsv : readBytes(csv)
+          activate ParseCsv
+          ParseCsv --> ParseCsv : ParsedCsv
+          deactivate ParseCsv
+        ParseCsv --> Imp : itemsCsv: ParsedCsv
+        deactivate ParseCsv
+        opt cloWeightsFile != null && cloWeightsFile không trống
+          Imp -> ParseCsv : read(cloWeightsFile)
+          activate ParseCsv
+            ParseCsv -> FileInput : toCsvBytes(cloWeightsFile)
+            activate FileInput
+              FileInput -> FileInput : toCsvBytes(file.getOriginalFilename(), file.getBytes())
+              activate FileInput
+                opt Tệp .xlsx hợp lệ
+                  FileInput -> TemplateXlsx : toCsv(content)
+                  activate TemplateXlsx
+                  TemplateXlsx --> FileInput : byte[]
+                  deactivate TemplateXlsx
+                end
+              FileInput --> FileInput : byte[]
+              deactivate FileInput
+            FileInput --> ParseCsv : byte[]
+            deactivate FileInput
+            ParseCsv -> ParseCsv : readBytes(csv)
+            activate ParseCsv
+            ParseCsv --> ParseCsv : ParsedCsv
+            deactivate ParseCsv
+          ParseCsv --> Imp : weightsCsv: ParsedCsv
+          deactivate ParseCsv
+        end
+      end
+    Imp --> Imp : sheets: ParsedSheets
+    deactivate Imp
+    Imp -> ParseCsv : requireColumns(csv.headerIndex(), "itemCode", "bloomLevel", "cloCode", "maxScore")
+    activate ParseCsv
+    |||
+    deactivate ParseCsv
+    loop Mỗi dòng của bảng câu hỏi
+      Imp -> ParseCsv : cell(csv.headerIndex(), row, "itemCode")
+      activate ParseCsv
+      ParseCsv --> Imp : String
+      deactivate ParseCsv
+      Imp -> ParseCsv : cell(csv.headerIndex(), row, "bloomLevel")
+      activate ParseCsv
+      ParseCsv --> Imp : String
+      deactivate ParseCsv
+      Imp -> Imp : parseBloomLevel(..., rowNum)
+      activate Imp
+      Imp --> Imp : bloomLevel: int
+      deactivate Imp
+      Imp -> ParseCsv : cell(csv.headerIndex(), row, "cloCode")
+      activate ParseCsv
+      ParseCsv --> Imp : String
+      deactivate ParseCsv
+      Imp -> ParseCsv : cell(csv.headerIndex(), row, "maxScore")
+      activate ParseCsv
+      ParseCsv --> Imp : String
+      deactivate ParseCsv
+      Imp -> Imp : parsePositiveDouble(..., "maxScore", rowNum)
+      activate Imp
+      Imp --> Imp : maxScore: double
+      deactivate Imp
+      Imp -> ParseItemBuilder : addMapping(clo.getId(), maxScore)
+      activate ParseItemBuilder
+      ParseItemBuilder --> Imp : boolean
+      deactivate ParseItemBuilder
+    end
+    loop Mỗi câu hỏi đã gom các liên kết
+      Imp -> ParseItemBuilder : toDto()
+      activate ParseItemBuilder
+
+      ParseItemBuilder --> Imp : AssessmentItemDto
+      deactivate ParseItemBuilder
+    end
+    Imp -> Imp : parseCloWeights(sheets.cloWeightsCsv(), cloByUpperCode, allItemCloIds, warnings)
+    activate Imp
+      opt weightsCsv != null
+        Imp -> ParseCsv : requireColumns(weightsCsv.headerIndex(), "cloCode", "cloWeight")
+        activate ParseCsv
+        |||
+        deactivate ParseCsv
+        loop Mỗi dòng trọng số
+          Imp -> ParseCsv : cell(weightsCsv.headerIndex(), row, "cloCode")
+          activate ParseCsv
+          ParseCsv --> Imp : String
+          deactivate ParseCsv
+          Imp -> ParseCsv : cell(weightsCsv.headerIndex(), row, "cloWeight")
+          activate ParseCsv
+          ParseCsv --> Imp : String
+          deactivate ParseCsv
+          opt rawWeight không trống
+            Imp -> ParseCsv : parseUnitDouble(rawWeight, "cloWeight", rowNum)
+            activate ParseCsv
+            ParseCsv --> Imp : weight: double
+            deactivate ParseCsv
+          end
+        end
+
+      end
+    Imp --> Imp : cloWeights: List<AssessmentCloWeightDto>
+    deactivate Imp
+  Imp --> B1 : raw: ParsedItemsAndWeights
+  deactivate Imp
+  B1 -> B1 : resolveChapterIds(syllabusId, requestedChapterIds, fallbackChapterIds)
+  activate B1
+    opt requestedChapterIds != null
+      B1 -> Ch : validateChapterIds(syllabusId, requestedChapterIds)
+      activate Ch
+        opt Danh sách chương đã chuẩn hóa có dữ liệu
+          Ch -> ChRepo : findAllById(unique)
+          activate ChRepo
+          ChRepo --> Ch : List<SyllabusChapter>
+          deactivate ChRepo
+        end
+      Ch --> B1 : List<String>
+      deactivate Ch
+    end
+  B1 --> B1 : resolvedChapterIds: List<String>
+  deactivate B1
+  B1 -> V : validate(syllabusId, items)
+  activate V
+    opt items != null && items không trống
+      loop Mỗi câu hỏi
+        V -> V : validateMappings(item)
+        activate V
+        |||
+        deactivate V
+      end
+      V -> V : validateClosBelongToSyllabus(syllabusId, allCloIds)
+      activate V
+        opt allCloIds không trống
+          V -> Clo : findAllById(allCloIds)
+          activate Clo
+          Clo --> V : List<Clo>
+          deactivate Clo
+        end
+      |||
+      deactivate V
+    end
+  deactivate V
+  opt cloWeights không trống
+    B1 -> V : validateCloWeights(syllabusId, sectionId, currentAssessmentId, cloWeights, items)
+    activate V
+      opt cloWeights != null && cloWeights không trống
+        V -> V : validateClosBelongToSyllabus(syllabusId, declaredCloIds)
+        activate V
+          opt declaredCloIds không trống
+            V -> Clo : findAllById(declaredCloIds)
+            activate Clo
+            Clo --> V : List<Clo>
+            deactivate Clo
+          end
+        |||
+        deactivate V
+        opt sectionId != null
+          V -> R : findBySectionId(sectionId)
+          activate R
+          R --> V : existing: List<Assessment>
+          deactivate R
+        end
+      end
+    deactivate V
+  end
+  B1 -> M : toItems(items)
+  activate M
+
+  M --> B1 : domainItems: List<AssessmentItem>
+  deactivate M
+  B1 -> Cov : compute(domainItems)
+  activate Cov
+    opt items != null && items không trống
+      loop Mỗi CLO có điểm tối đa trong ma trận
+        Cov -> Cov : percentage(points, totalPoints)
+        activate Cov
+        Cov --> Cov : double
+        deactivate Cov
+      end
+      loop Mỗi mức Bloom trong ma trận
+        Cov -> Cov : percentage(bucket[1], totalPoints)
+        activate Cov
+        Cov --> Cov : double
+        deactivate Cov
+      end
+    end
+  Cov --> B1 : summary: CoverageSummary
+  deactivate Cov
+  B1 -> M : toCoverageResponse(summary, cloCodeById)
+  activate M
+
+  M --> B1 : coverageResponse: CoverageResponse
+  deactivate M
+  B1 -> Ch : evaluateForItemDtos(syllabusId, resolvedChapterIds, items)
+  activate Ch
+    Ch -> Ch : evaluate(syllabusId, chapterIds, actualCloIds)
+    activate Ch
+      opt chapterIds != null && chapterIds không trống
+        Ch -> ChRepo : findAllById(chapterIds)
+        activate ChRepo
+        ChRepo --> Ch : List<SyllabusChapter>
+        deactivate ChRepo
+        Ch -> Ch : loadCloMap(syllabusId, orderedChapters)
+        activate Ch
+          opt cloIds không trống
+            Ch -> Clo : findAllById(cloIds)
+            activate Clo
+            Clo --> Ch : List<Clo>
+            deactivate Clo
+          end
+        Ch --> Ch : Map<String, Clo>
+        deactivate Ch
+      end
+    Ch --> Ch : ChapterCoverageResponse
+    deactivate Ch
+  Ch --> B1 : chapterCoverage: ChapterCoverageResponse
+  deactivate Ch
+B1 --> B1 : parsed: ParsedImport
+deactivate B1
+B1 -> M : toItems(parsed.items())
+activate M
+
+M --> B1 : items: List<AssessmentItem>
+deactivate M
+B1 -> U : setChapterIds(parsed.chapterIds())
+activate U
+|||
+deactivate U
+B1 -> U : setItems(items)
+activate U
+|||
+deactivate U
+alt parsed.cloWeights() không trống
+  B1 -> M : toCloWeights(parsed.cloWeights())
+  activate M
+
+  M --> B1 : List<AssessmentCloWeight>
+  deactivate M
+  B1 -> U : setCloWeights(...)
+  activate U
+  |||
+  deactivate U
+else parsed.cloWeights() trống
+  B1 -> B1 : existingWeightsMatchItems(assessment, parsed.items())
+  activate B1
+  B1 --> B1 : boolean
+  deactivate B1
+  opt !existingWeightsMatchItems(...)
+    B1 -> U : setCloWeights(new ArrayList<>())
+    activate U
+    |||
+    deactivate U
+  end
+end
+B1 -> Cov : compute(items)
+activate Cov
+  opt items != null && items không trống
+    loop Mỗi CLO có điểm tối đa trong ma trận
+      Cov -> Cov : percentage(points, totalPoints)
+      activate Cov
+      Cov --> Cov : double
+      deactivate Cov
+    end
+    loop Mỗi mức Bloom trong ma trận
+      Cov -> Cov : percentage(bucket[1], totalPoints)
+      activate Cov
+      Cov --> Cov : double
+      deactivate Cov
+    end
+  end
+Cov --> B1 : CoverageSummary
+deactivate Cov
+B1 -> U : setCoverageSummary(...)
+activate U
+|||
+deactivate U
+B1 -> R : save(assessment)
+activate R
+R --> B1 : saved: Assessment
+deactivate R
+B1 -> Au : record(auditService, AuditAction.IMPORT, "assessments", ...)
+activate Au
+  opt auditService != null && id != null && id không trống
+    Au -> AuditWriter : record(action, entity, before, after, reason)
+    activate AuditWriter
+      AuditWriter -> AuditWriter : resolveCurrentUserId()
+      activate AuditWriter
+      AuditWriter --> AuditWriter : userId: String
+      deactivate AuditWriter
+      AuditWriter -> AuditWriter : resolveClientIp()
+      activate AuditWriter
+      AuditWriter --> AuditWriter : ip: String
+      deactivate AuditWriter
+      AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+      activate AuditWriter
+        AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+        activate AuditMapper
+          AuditMapper -> AuditMapper : sanitize(before)
+          activate AuditMapper
+          AuditMapper --> AuditMapper : sanitizedBefore: Object
+          deactivate AuditMapper
+          AuditMapper -> AuditMapper : sanitize(after)
+          activate AuditMapper
+          AuditMapper --> AuditMapper : sanitizedAfter: Object
+          deactivate AuditMapper
+        AuditMapper --> AuditWriter : auditLog: AuditLog
+        deactivate AuditMapper
+        AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+        activate AuditWriter
+        AuditWriter --> AuditWriter : String
+        deactivate AuditWriter
+        AuditWriter -> AuditDoc : setFacultyId(...)
+        activate AuditDoc
+        |||
+        deactivate AuditDoc
+        AuditWriter -> AuditRepo : save(auditLog)
+        activate AuditRepo
+        AuditRepo --> AuditWriter : saved: AuditLog
+        deactivate AuditRepo
+      |||
+      deactivate AuditWriter
+    |||
+    deactivate AuditWriter
+  end
+deactivate Au
+B1 -> M : toResponse(saved)
+activate M
+  M -> M : toResponse(a, null)
+  activate M
+    M -> M : toCloWeightDtos(a.getCloWeights(), cloCodesById)
+    activate M
+
+    M --> M : List<AssessmentCloWeightDto>
+    deactivate M
+    M -> M : toCoverageResponse(a.getCoverageSummary(), cloCodesById)
+    activate M
+
+    M --> M : CoverageResponse
+    deactivate M
+    M -> M : toAttainmentSummaryResponse(a.getAttainmentSummary(), cloCodesById)
+    activate M
+
+    M --> M : AssessmentAttainmentSummaryResponse
+    deactivate M
+    opt a.getItems() != null
+      loop Mỗi câu hỏi dùng trong phản hồi
+        M -> M : toItemDto(item, true, cloCodesById)
+        activate M
+
+        M --> M : AssessmentItemDto
+        deactivate M
+      end
+    end
+  M --> M : AssessmentResponse
+  deactivate M
+M --> B1 : response: AssessmentResponse
+deactivate M
+B1 -> AssessmentDto : setChapterCoverage(parsed.chapterCoverage())
+activate AssessmentDto
+|||
+deactivate AssessmentDto
+B1 --> C : AssessmentResponse
+deactivate B1
+C --> Client : HTTP 200 · AssessmentResponse
+deactivate C
+activate Client
+Client --> UI : IAssessment
+deactivate Client
+end
+
+group Nhập ma trận câu hỏi và CLO từ tệp
+A -> UI : runPreview()
+activate UI
+UI -> UI : buildPreviewObservable(file)
+activate UI
+UI -> Client : previewItemsImport(aid, file, chapterIds.length > 0 ? chapterIds : undefined, cloWeightsFile)
+activate Client
+Client --> UI : Observable<IAssessmentImportPreview>
+deactivate Client
+deactivate UI
+|||
+deactivate UI
+Client ->> C : previewItemsImport(id, chapterIds, file, cloWeightsFile)
+activate C
+note over Client, C : POST /api/v1/assessments/{id}/items/import/preview
+C -> B1 : previewItemsImport(id, chapterIds, file, cloWeightsFile)
+activate B1
+B1 -> B1 : requireEditableAssessment(assessmentId)
+activate B1
+  B1 -> R : findById(assessmentId)
+  activate R
+  R --> B1 : Optional<Assessment>
+  deactivate R
+B1 --> B1 : assessment: Assessment
+deactivate B1
+B1 -> B1 : parseAndValidate(assessment.getSyllabusId(), assessment.getSectionId(), assessment.getId(), ...)
+activate B1
+  B1 -> B1 : loadCloMapByCode(syllabusId)
+  activate B1
+    B1 -> Clo : findBySyllabusIdOrderByCodeAsc(syllabusId)
+    activate Clo
+    Clo --> B1 : List<Clo>
+    deactivate Clo
+  B1 --> B1 : cloByUpperCode: Map<String, Clo>
+  deactivate B1
+  B1 -> Imp : parseItemsAndWeights(cloByUpperCode, file, cloWeightsFile)
+  activate Imp
+  alt Tệp ma trận trống
+    Imp --> B1 : throw BusinessRuleViolationException
+    deactivate Imp
+    B1 --> B1 : throw BusinessRuleViolationException
+    deactivate B1
+    B1 --> C : throw BusinessRuleViolationException
+    deactivate B1
+    C --> Client : HTTP 422 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> UI : err: HttpErrorResponse
+    deactivate Client
+    |||
+  else Tệp có dữ liệu và được xử lý hợp lệ
+    activate C
+    activate B1
+    activate B1
+    activate Imp
+        Imp -> Imp : readSheets(file, cloWeightsFile)
+        activate Imp
+          alt Tên tệp kết thúc bằng .xlsx
+            Imp -> TemplateXlsx : getSheetNames(rawBytes)
+            activate TemplateXlsx
+            TemplateXlsx --> Imp : sheetNames: List<String>
+            deactivate TemplateXlsx
+            alt Số trang tính > 1 và đủ hai trang tính
+              Imp -> TemplateXlsx : toCsvBySheetName(rawBytes, SHEET_ITEMS)
+              activate TemplateXlsx
+              TemplateXlsx --> Imp : byte[]
+              deactivate TemplateXlsx
+              Imp -> ParseCsv : readBytes(...)
+              activate ParseCsv
+              ParseCsv --> Imp : ParsedCsv
+              deactivate ParseCsv
+              Imp -> TemplateXlsx : toCsvBySheetName(rawBytes, SHEET_CLO_WEIGHTS)
+              activate TemplateXlsx
+              TemplateXlsx --> Imp : byte[]
+              deactivate TemplateXlsx
+              Imp -> ParseCsv : readBytes(...)
+              activate ParseCsv
+              ParseCsv --> Imp : ParsedCsv
+              deactivate ParseCsv
+            else Tệp có một trang tính
+              Imp -> ParseCsv : read(file)
+              activate ParseCsv
+                ParseCsv -> FileInput : toCsvBytes(file)
+                activate FileInput
+                  FileInput -> FileInput : toCsvBytes(file.getOriginalFilename(), file.getBytes())
+                  activate FileInput
+                    opt Tệp .xlsx hợp lệ
+                      FileInput -> TemplateXlsx : toCsv(content)
+                      activate TemplateXlsx
+                      TemplateXlsx --> FileInput : byte[]
+                      deactivate TemplateXlsx
+                    end
+                  FileInput --> FileInput : byte[]
+                  deactivate FileInput
+                FileInput --> ParseCsv : byte[]
+                deactivate FileInput
+                ParseCsv -> ParseCsv : readBytes(csv)
+                activate ParseCsv
+                ParseCsv --> ParseCsv : ParsedCsv
+                deactivate ParseCsv
+              ParseCsv --> Imp : ParsedCsv
+              deactivate ParseCsv
+            end
+          else Tệp ma trận dạng CSV
+            Imp -> ParseCsv : read(file)
+            activate ParseCsv
+              ParseCsv -> FileInput : toCsvBytes(file)
+              activate FileInput
+                FileInput -> FileInput : toCsvBytes(file.getOriginalFilename(), file.getBytes())
+                activate FileInput
+                  opt Tệp .xlsx hợp lệ
+                    FileInput -> TemplateXlsx : toCsv(content)
+                    activate TemplateXlsx
+                    TemplateXlsx --> FileInput : byte[]
+                    deactivate TemplateXlsx
+                  end
+                FileInput --> FileInput : byte[]
+                deactivate FileInput
+              FileInput --> ParseCsv : byte[]
+              deactivate FileInput
+              ParseCsv -> ParseCsv : readBytes(csv)
+              activate ParseCsv
+              ParseCsv --> ParseCsv : ParsedCsv
+              deactivate ParseCsv
+            ParseCsv --> Imp : itemsCsv: ParsedCsv
+            deactivate ParseCsv
+            opt cloWeightsFile != null && cloWeightsFile không trống
+              Imp -> ParseCsv : read(cloWeightsFile)
+              activate ParseCsv
+                ParseCsv -> FileInput : toCsvBytes(cloWeightsFile)
+                activate FileInput
+                  FileInput -> FileInput : toCsvBytes(file.getOriginalFilename(), file.getBytes())
+                  activate FileInput
+                    opt Tệp .xlsx hợp lệ
+                      FileInput -> TemplateXlsx : toCsv(content)
+                      activate TemplateXlsx
+                      TemplateXlsx --> FileInput : byte[]
+                      deactivate TemplateXlsx
+                    end
+                  FileInput --> FileInput : byte[]
+                  deactivate FileInput
+                FileInput --> ParseCsv : byte[]
+                deactivate FileInput
+                ParseCsv -> ParseCsv : readBytes(csv)
+                activate ParseCsv
+                ParseCsv --> ParseCsv : ParsedCsv
+                deactivate ParseCsv
+              ParseCsv --> Imp : weightsCsv: ParsedCsv
+              deactivate ParseCsv
+            end
+          end
+        Imp --> Imp : sheets: ParsedSheets
+        deactivate Imp
+        Imp -> ParseCsv : requireColumns(csv.headerIndex(), "itemCode", "bloomLevel", "cloCode", "maxScore")
+        activate ParseCsv
+        |||
+        deactivate ParseCsv
+        loop Mỗi dòng của bảng câu hỏi
+          Imp -> ParseCsv : cell(csv.headerIndex(), row, "itemCode")
+          activate ParseCsv
+          ParseCsv --> Imp : String
+          deactivate ParseCsv
+          Imp -> ParseCsv : cell(csv.headerIndex(), row, "bloomLevel")
+          activate ParseCsv
+          ParseCsv --> Imp : String
+          deactivate ParseCsv
+          Imp -> Imp : parseBloomLevel(..., rowNum)
+          activate Imp
+          Imp --> Imp : bloomLevel: int
+          deactivate Imp
+          Imp -> ParseCsv : cell(csv.headerIndex(), row, "cloCode")
+          activate ParseCsv
+          ParseCsv --> Imp : String
+          deactivate ParseCsv
+          Imp -> ParseCsv : cell(csv.headerIndex(), row, "maxScore")
+          activate ParseCsv
+          ParseCsv --> Imp : String
+          deactivate ParseCsv
+          Imp -> Imp : parsePositiveDouble(..., "maxScore", rowNum)
+          activate Imp
+          Imp --> Imp : maxScore: double
+          deactivate Imp
+          Imp -> ParseItemBuilder : addMapping(clo.getId(), maxScore)
+          activate ParseItemBuilder
+          ParseItemBuilder --> Imp : boolean
+          deactivate ParseItemBuilder
+        end
+        loop Mỗi câu hỏi đã gom các liên kết
+          Imp -> ParseItemBuilder : toDto()
+          activate ParseItemBuilder
+
+          ParseItemBuilder --> Imp : AssessmentItemDto
+          deactivate ParseItemBuilder
+        end
+        Imp -> Imp : parseCloWeights(sheets.cloWeightsCsv(), cloByUpperCode, allItemCloIds, warnings)
+        activate Imp
+          opt weightsCsv != null
+            Imp -> ParseCsv : requireColumns(weightsCsv.headerIndex(), "cloCode", "cloWeight")
+            activate ParseCsv
+            |||
+            deactivate ParseCsv
+            loop Mỗi dòng trọng số
+              Imp -> ParseCsv : cell(weightsCsv.headerIndex(), row, "cloCode")
+              activate ParseCsv
+              ParseCsv --> Imp : String
+              deactivate ParseCsv
+              Imp -> ParseCsv : cell(weightsCsv.headerIndex(), row, "cloWeight")
+              activate ParseCsv
+              ParseCsv --> Imp : String
+              deactivate ParseCsv
+              opt rawWeight không trống
+                Imp -> ParseCsv : parseUnitDouble(rawWeight, "cloWeight", rowNum)
+                activate ParseCsv
+                ParseCsv --> Imp : weight: double
+                deactivate ParseCsv
+              end
+            end
+
+          end
+        Imp --> Imp : cloWeights: List<AssessmentCloWeightDto>
+        deactivate Imp
+      Imp --> B1 : raw: ParsedItemsAndWeights
+      deactivate Imp
+      B1 -> B1 : resolveChapterIds(syllabusId, requestedChapterIds, fallbackChapterIds)
+      activate B1
+        opt requestedChapterIds != null
+          B1 -> Ch : validateChapterIds(syllabusId, requestedChapterIds)
+          activate Ch
+            opt Danh sách chương đã chuẩn hóa có dữ liệu
+              Ch -> ChRepo : findAllById(unique)
+              activate ChRepo
+              ChRepo --> Ch : List<SyllabusChapter>
+              deactivate ChRepo
+            end
+          Ch --> B1 : List<String>
+          deactivate Ch
+        end
+      B1 --> B1 : resolvedChapterIds: List<String>
+      deactivate B1
+      B1 -> V : validate(syllabusId, items)
+      activate V
+        opt items != null && items không trống
+          loop Mỗi câu hỏi
+            V -> V : validateMappings(item)
+            activate V
+            |||
+            deactivate V
+          end
+          V -> V : validateClosBelongToSyllabus(syllabusId, allCloIds)
+          activate V
+            opt allCloIds không trống
+              V -> Clo : findAllById(allCloIds)
+              activate Clo
+              Clo --> V : List<Clo>
+              deactivate Clo
+            end
+          |||
+          deactivate V
+        end
+      deactivate V
+      opt cloWeights không trống
+        B1 -> V : validateCloWeights(syllabusId, sectionId, currentAssessmentId, cloWeights, items)
+        activate V
+          opt cloWeights != null && cloWeights không trống
+            V -> V : validateClosBelongToSyllabus(syllabusId, declaredCloIds)
+            activate V
+              opt declaredCloIds không trống
+                V -> Clo : findAllById(declaredCloIds)
+                activate Clo
+                Clo --> V : List<Clo>
+                deactivate Clo
+              end
+            |||
+            deactivate V
+            opt sectionId != null
+              V -> R : findBySectionId(sectionId)
+              activate R
+              R --> V : existing: List<Assessment>
+              deactivate R
+            end
+          end
+        deactivate V
+      end
+      B1 -> M : toItems(items)
+      activate M
+
+      M --> B1 : domainItems: List<AssessmentItem>
+      deactivate M
+      B1 -> Cov : compute(domainItems)
+      activate Cov
+        opt items != null && items không trống
+          loop Mỗi CLO có điểm tối đa trong ma trận
+            Cov -> Cov : percentage(points, totalPoints)
+            activate Cov
+            Cov --> Cov : double
+            deactivate Cov
+          end
+          loop Mỗi mức Bloom trong ma trận
+            Cov -> Cov : percentage(bucket[1], totalPoints)
+            activate Cov
+            Cov --> Cov : double
+            deactivate Cov
+          end
+        end
+      Cov --> B1 : summary: CoverageSummary
+      deactivate Cov
+      B1 -> M : toCoverageResponse(summary, cloCodeById)
+      activate M
+
+      M --> B1 : coverageResponse: CoverageResponse
+      deactivate M
+      B1 -> Ch : evaluateForItemDtos(syllabusId, resolvedChapterIds, items)
+      activate Ch
+        Ch -> Ch : evaluate(syllabusId, chapterIds, actualCloIds)
+        activate Ch
+          opt chapterIds != null && chapterIds không trống
+            Ch -> ChRepo : findAllById(chapterIds)
+            activate ChRepo
+            ChRepo --> Ch : List<SyllabusChapter>
+            deactivate ChRepo
+            Ch -> Ch : loadCloMap(syllabusId, orderedChapters)
+            activate Ch
+              opt cloIds không trống
+                Ch -> Clo : findAllById(cloIds)
+                activate Clo
+                Clo --> Ch : List<Clo>
+                deactivate Clo
+              end
+            Ch --> Ch : Map<String, Clo>
+            deactivate Ch
+          end
+        Ch --> Ch : ChapterCoverageResponse
+        deactivate Ch
+      Ch --> B1 : chapterCoverage: ChapterCoverageResponse
+      deactivate Ch
+    B1 --> B1 : parsed: ParsedImport
+    deactivate B1
+    B1 -> Imp : toPreviewResponse(assessment.getSyllabusId(), assessment.getSectionId(), assessment.getScope(), meta, parsed.chapterIds(), ...)
+    activate Imp
+    Imp --> B1 : AssessmentImportPreviewResponse
+    deactivate Imp
+    B1 --> C : AssessmentImportPreviewResponse
+    deactivate B1
+    C --> Client : HTTP 200 · AssessmentImportPreviewResponse
+    deactivate C
+    activate Client
+    Client --> UI : IAssessmentImportPreview
+    deactivate Client
+    |||
+  end
+end
+
+@enduml

@@ -1,0 +1,226 @@
+@startuml
+!pragma teoz true
+title UC_CT03 · Cập nhật chương trình đào tạo [updateProgram()] · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "ListProgramsComponent" as UI
+participant "ProgramService" as Client
+control "ProgramController" as C
+control "ScopeAuthorizationServiceImpl" as Scope
+control "CatalogScopeChecker" as Checker
+participant "ProgramRepository" as PR
+control "ProgramServiceImpl" as B1
+participant "ObjectIdUtils" as Obj
+control "GlobalExceptionHandler" as ExceptionHandler
+participant "ProgramVersionRepository" as VR
+participant "FacultyRepository" as FR
+entity "program: Program" as Prog
+participant "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+participant "ProgramMapperImpl" as PM
+
+group Cập nhật chương trình đào tạo
+A -> UI : submitProgram()
+activate UI
+UI -> Client : updateProgram(editId, req)
+activate Client
+Client --> UI : Observable<IProgram>
+deactivate Client
+deactivate UI
+Client ->> C : updateProgram(id, request, principal)
+activate C
+note over Client, C : PUT /api/v1/programs/{id}
+opt Không phải ADMIN và Vai trò DEAN hoặc VICE_DEAN
+  C -> Scope : canManageProgram(principal, id)
+  activate Scope
+    Scope -> Checker : canManageProgram(principal, id)
+    activate Checker
+      Checker -> Checker : canManageFacultyResource(principal, programId, facultyLookup)
+      activate Checker
+        opt principal.isFacultyManager() && principal.getFacultyId() != null
+          Checker -> PR : findById(id)
+          activate PR
+          PR --> Checker : Optional<Program>
+          deactivate PR
+        end
+      Checker --> Checker : boolean
+      deactivate Checker
+    Checker --> Scope : boolean
+    deactivate Checker
+  Scope --> C : boolean
+  deactivate Scope
+end
+alt Quản trị viên hoặc lãnh đạo khoa được phép ghi
+C -> B1 : updateProgram(id, request, principal)
+activate B1
+B1 -> Obj : requireValid(id, "id")
+activate Obj
+|||
+deactivate Obj
+B1 -> PR : findById(id)
+activate PR
+PR --> B1 : Optional<Program>
+deactivate PR
+break Không tìm thấy chương trình
+  B1 --> C : ResourceNotFoundException
+  C -> ExceptionHandler : handleResourceNotFound(ex, request)
+  activate ExceptionHandler
+  ExceptionHandler --> Client : HTTP 404 · ErrorResponse
+  deactivate ExceptionHandler
+end
+break Lãnh đạo khoa yêu cầu chuyển khoa chủ quản
+  B1 --> C : AccessDeniedException
+  C -> ExceptionHandler : handleAccessDeniedException(ex, request)
+  activate ExceptionHandler
+  ExceptionHandler --> Client : HTTP 403 · ErrorResponse
+  deactivate ExceptionHandler
+end
+opt coreContentChanged && programVersionRepository != null
+  B1 -> VR : existsByProgramIdAndStatusIn(id, [ProgramVersionStatus.ACTIVE, ProgramVersionStatus.ARCHIVED])
+  activate VR
+  VR --> B1 : boolean
+  deactivate VR
+  break Đã có phiên bản ACTIVE hoặc ARCHIVED
+    B1 --> C : BusinessRuleViolationException
+    C -> ExceptionHandler : handleBusinessRuleViolation(ex, request)
+    activate ExceptionHandler
+    ExceptionHandler --> Client : HTTP 422 · ErrorResponse
+    deactivate ExceptionHandler
+  end
+end
+opt code khác program.getCode()
+  B1 -> PR : existsByCodeAndIdNot(code, id)
+  activate PR
+  PR --> B1 : boolean
+  deactivate PR
+  break Mã đã được dùng ở chương trình khác
+    B1 -> B1 : conflict(code)
+    activate B1
+    B1 --> B1 : AppException
+    deactivate B1
+    B1 --> C : AppException
+    C -> ExceptionHandler : handleAppException(ex, request)
+    activate ExceptionHandler
+    ExceptionHandler --> Client : HTTP 409 · ErrorResponse
+    deactivate ExceptionHandler
+  end
+end
+opt request.getFacultyId() != null
+  opt facultyId != null
+    B1 -> Obj : requireValid(facultyId, "facultyId")
+    activate Obj
+    |||
+    deactivate Obj
+    B1 -> FR : findById(facultyId)
+    activate FR
+    FR --> B1 : Optional<Faculty>
+    deactivate FR
+    break Không tìm thấy khoa hoặc khoa bị khóa
+      B1 --> C : BusinessRuleViolationException
+      C -> ExceptionHandler : handleBusinessRuleViolation(ex, request)
+      activate ExceptionHandler
+      ExceptionHandler --> Client : HTTP 422 · ErrorResponse
+      deactivate ExceptionHandler
+    end
+  end
+  B1 -> Prog : setFacultyId(facultyId)
+  activate Prog
+  |||
+  deactivate Prog
+end
+B1 -> Prog : setCode(code)
+activate Prog
+|||
+deactivate Prog
+B1 -> Prog : setName(request.getName())
+activate Prog
+|||
+deactivate Prog
+B1 -> Prog : setLevel(trimToNull(request.getLevel()))
+activate Prog
+|||
+deactivate Prog
+B1 -> Prog : setDegree(trimToNull(request.getDegree()))
+activate Prog
+|||
+deactivate Prog
+B1 -> PR : save(program)
+activate PR
+  break Repository ném DuplicateKeyException khi lưu
+    B1 -> B1 : conflict(code)
+    activate B1
+    B1 --> B1 : AppException
+    deactivate B1
+    B1 --> C : AppException
+    C -> ExceptionHandler : handleAppException(ex, request)
+    activate ExceptionHandler
+    ExceptionHandler --> Client : HTTP 409 · ErrorResponse
+    deactivate ExceptionHandler
+  end
+PR --> B1 : Program
+deactivate PR
+B1 -> Au : record(auditService, AuditAction.UPDATE, "programs", program.getId(), ...)
+activate Au
+  opt auditService != null && id != null && id không trống
+    Au -> AuditWriter : record(action, entity, before, after, reason)
+    activate AuditWriter
+      AuditWriter -> AuditWriter : resolveCurrentUserId()
+      activate AuditWriter
+      AuditWriter --> AuditWriter : userId: String
+      deactivate AuditWriter
+      AuditWriter -> AuditWriter : resolveClientIp()
+      activate AuditWriter
+      AuditWriter --> AuditWriter : ip: String
+      deactivate AuditWriter
+      AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+      activate AuditWriter
+        AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+        activate AuditMapper
+          AuditMapper -> AuditMapper : sanitize(before)
+          activate AuditMapper
+          AuditMapper --> AuditMapper : sanitizedBefore: Object
+          deactivate AuditMapper
+          AuditMapper -> AuditMapper : sanitize(after)
+          activate AuditMapper
+          AuditMapper --> AuditMapper : sanitizedAfter: Object
+          deactivate AuditMapper
+        AuditMapper --> AuditWriter : auditLog: AuditLog
+        deactivate AuditMapper
+        AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+        activate AuditWriter
+        AuditWriter --> AuditWriter : String
+        deactivate AuditWriter
+        AuditWriter -> AuditDoc : setFacultyId(...)
+        activate AuditDoc
+        |||
+        deactivate AuditDoc
+        AuditWriter -> AuditRepo : save(auditLog)
+        activate AuditRepo
+        AuditRepo --> AuditWriter : saved: AuditLog
+        deactivate AuditRepo
+      |||
+      deactivate AuditWriter
+    |||
+    deactivate AuditWriter
+  end
+deactivate Au
+B1 -> PM : toResponse(program)
+activate PM
+PM --> B1 : ProgramResponse
+deactivate PM
+B1 --> C : ProgramResponse
+deactivate B1
+C --> Client : HTTP 200 · ProgramResponse
+activate Client
+Client --> UI : IProgram
+deactivate Client
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

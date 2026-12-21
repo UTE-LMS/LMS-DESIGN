@@ -1,0 +1,173 @@
+@startuml
+!pragma teoz true
+title UC_TK04 · Xem hồ sơ cá nhân · Bản đầy đủ
+
+actor "Người dùng đã đăng nhập" as A
+boundary "ProfilePageComponent" as UI
+participant "AuthService" as Client
+control "AuthController" as C
+control "AuthServiceImpl" as S
+control "UserProfileResponse" as Profile
+participant "FacultyService" as ClientF
+control "FacultyController" as FC
+control "FacultyServiceImpl" as FS
+participant "FacultyRepository" as FR
+participant "UserRepository" as FacultyUsers
+entity "user: User" as U
+control "AuditServiceImpl" as Audit
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+
+group Xem hồ sơ cá nhân
+A -> UI : ngOnInit()
+activate UI
+UI -> UI : load()
+activate UI
+  UI -> Client : getProfile()
+  activate Client
+  Client --> UI : Observable<IUserProfile>
+  deactivate Client
+|||
+deactivate UI
+|||
+deactivate UI
+Client ->> C : me(principal)
+activate C
+note over Client, C : GET /api/v1/auth/me
+C -> S : getCurrentUserProfile(principal)
+activate S
+S -> Profile : from(principal)
+activate Profile
+Profile --> S : UserProfileResponse
+deactivate Profile
+S --> C : UserProfileResponse
+deactivate S
+C --> Client : HTTP 200 · UserProfileResponse
+deactivate C
+activate Client
+Client --> UI : p: IUserProfile
+deactivate Client
+opt p.facultyId && !p.facultyCode && !p.facultyName
+  activate UI
+  UI -> ClientF : getFacultyById(p.facultyId)
+  activate ClientF
+  ClientF --> UI : Observable<IFaculty>
+  deactivate ClientF
+  deactivate UI
+  ClientF ->> FC : getFacultyById(id)
+  activate FC
+  note over ClientF, FC : GET /api/v1/faculties/{id}
+  FC -> FS : getFacultyById(id)
+  activate FS
+    FS -> FS : requireFaculty(id)
+    activate FS
+      FS -> FR : findById(id)
+      activate FR
+      FR --> FS : Optional<Faculty>
+      deactivate FR
+    FS --> FS : Faculty
+    deactivate FS
+    FS -> FS : toResponse(faculty)
+    activate FS
+      FS -> FacultyUsers : countByFacultyIdAndRolesIn(faculty.getId(), Role.facultyManagerRoles())
+      activate FacultyUsers
+      FacultyUsers --> FS : long
+      deactivate FacultyUsers
+    FS --> FS : FacultyResponse
+    deactivate FS
+  FS --> FC : FacultyResponse
+  deactivate FS
+  FC --> ClientF : HTTP 200 · FacultyResponse
+  deactivate FC
+  activate ClientF
+  ClientF -> ClientF : normalizeFaculty(item)
+  activate ClientF
+  ClientF --> ClientF : IFaculty
+  deactivate ClientF
+  ClientF --> UI : fac: IFaculty
+  deactivate ClientF
+end
+end
+
+group Cập nhật họ tên qua backend
+A -> UI : onSubmitHoTen()
+activate UI
+UI -> Client : updateProfile(request)
+activate Client
+Client --> UI : Observable<IUserProfile>
+deactivate Client
+deactivate UI
+Client ->> C : updateMe(principal, request, httpRequest)
+activate C
+note over Client, C : PUT /api/v1/auth/me
+C -> S : updateProfile(principal, request, httpRequest)
+activate S
+S -> FacultyUsers : findById(principal.getId())
+activate FacultyUsers
+FacultyUsers --> S : Optional<User>
+deactivate FacultyUsers
+alt Không tìm thấy tài khoản
+  S --> C : throw BadCredentialsException
+  deactivate S
+  C -->] : HTTP 401 · ErrorResponse
+  |||
+else Tìm thấy tài khoản
+  activate S
+  |||
+  S -> U : setFullName(request.getFullName())
+  activate U
+  |||
+  deactivate U
+  S -> U : setUpdatedAt(now)
+  activate U
+  |||
+  deactivate U
+  S -> FacultyUsers : save(user)
+  activate FacultyUsers
+  FacultyUsers --> S : User
+  deactivate FacultyUsers
+  S -> S : resolveClientIp(httpRequest)
+  activate S
+  S --> S : String
+  deactivate S
+  S -> Audit : record(AuditAction.UPDATE, auditEntity, ..., "Người dùng tự sửa họ tên", user.getId(), ...)
+  activate Audit
+    Audit -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+    activate AuditMapper
+      AuditMapper -> AuditMapper : sanitize(before)
+      activate AuditMapper
+      AuditMapper --> AuditMapper : sanitizedBefore: Object
+      deactivate AuditMapper
+      AuditMapper -> AuditMapper : sanitize(after)
+      activate AuditMapper
+      AuditMapper --> AuditMapper : sanitizedAfter: Object
+      deactivate AuditMapper
+    AuditMapper --> Audit : auditLog: AuditLog
+    deactivate AuditMapper
+    Audit -> Audit : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+    activate Audit
+    Audit --> Audit : String
+    deactivate Audit
+    Audit -> AuditDoc : setFacultyId(...)
+    activate AuditDoc
+    |||
+    deactivate AuditDoc
+    Audit -> AuditRepo : save(auditLog)
+    activate AuditRepo
+    AuditRepo --> Audit : saved: AuditLog
+    deactivate AuditRepo
+  deactivate Audit
+  S -> S : toProfileResponse(user)
+  activate S
+  S --> S : UserProfileResponse
+  deactivate S
+  S --> C : UserProfileResponse
+  deactivate S
+  C -->] : HTTP 200 · UserProfileResponse
+  |||
+end
+deactivate C
+end
+
+@enduml

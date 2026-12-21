@@ -1,0 +1,994 @@
+@startuml
+!pragma teoz true
+title UC_DL02 · Chi tiết trạng thái lượt đo · Bản đầy đủ
+
+actor "Người dùng có quyền" as A
+boundary "CalculationsPageComponent" as UI
+participant "CalculationService" as Client
+control "CalculationController" as C
+control "GlobalExceptionHandler" as E
+control "CalculationServiceImpl" as S
+control "CalculationQueryHelper" as Q
+participant "CalculationRunRepository" as Run
+control "ScopeAuthorizationServiceImpl" as Auth
+control "TeachingScopeChecker" as Teach
+control "CatalogScopeChecker" as Cat
+participant "ProgramVersionRepository" as PV
+participant "ProgramRepository" as P
+participant "CourseSectionRepository" as Sec
+participant "CourseRepository" as CR
+participant "StudentResultRepository" as SR
+participant "AggregateResultRepository" as AR
+control "CalculationResponseAssembler" as M
+participant "TermRepository" as Term
+boundary "DashboardComponent" as UI2
+participant "CloRepository" as Clo
+participant "PiRepository" as Pi
+participant "PloRepository" as Plo
+participant "AssessmentRepository" as Assess
+participant "PageableValidationUtils" as Val
+entity "PageResponse" as Pg
+participant "MongoCountUtils" as Count
+
+group Chi tiết trạng thái lượt đo
+alt Mở từ đường dẫn chi tiết
+  A -> UI : loadDeepLinkRun(id)
+  activate UI
+  UI -> Client : getCalculationRun(id)
+  activate Client
+  Client --> UI : Observable<ICalculationRunResponse>
+  deactivate Client
+  deactivate UI
+else Bấm làm mới
+  A -> UI : refreshSelectedRun()
+  activate UI
+  break Chưa chọn lượt
+  end
+  UI -> Client : getCalculationRun(run.id)
+  activate Client
+  Client --> UI : Observable<ICalculationRunResponse>
+  deactivate Client
+  deactivate UI
+else Thăm dò lượt đang xử lý
+  UI -> UI : startPollingRun(runId)
+  activate UI
+  UI -> Client : getCalculationRun(runId, { silent: true })
+  activate Client
+  Client --> UI : Observable<ICalculationRunResponse>
+  deactivate Client
+  deactivate UI
+end
+Client ->> C : getCalculationRun(id)
+activate C
+note over Client, C : GET /api/v1/calculation-runs/{id}
+break ID không khớp mẫu 24 ký tự hex
+  C -> E : handleConstraintViolation(ex, request)
+  activate E
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+end
+C -> S : getCalculationRun(id)
+activate S
+  S -> Q : getCalculationRun(runId)
+  activate Q
+    Q -> Run : findById(runId)
+    activate Run
+    Run --> Q : Optional<CalculationRun>
+    deactivate Run
+    break Không tìm thấy lượt đo
+      Q --> C : throw ResourceNotFoundException
+      C -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client : HTTP 404 · ErrorResponse
+      Client --> UI : HttpErrorResponse
+    end
+    Q -> S : getCurrentUserPrincipal()
+    activate S
+    S --> Q : UserPrincipal
+    deactivate S
+    Q -> Auth : canAccessCalculationRun(principal, run)
+    activate Auth
+      Auth -> Teach : canAccessCalculationRun(principal, run)
+      activate Teach
+        loop Từng role tới khi có quyền
+          Teach -> Teach : checkRoleForCalculationRun(role, principal, run)
+          activate Teach
+            alt ADMIN
+            else DEAN/VICE_DEAN có facultyId
+              opt Lượt có programVersionId
+                Teach -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+                activate Cat
+                  opt Các đối số hợp lệ
+                    Cat -> PV : findById(programVersionId)
+                    activate PV
+                    PV --> Cat : Optional<ProgramVersion>
+                    deactivate PV
+                  end
+                  opt Tìm thấy phiên bản
+                    Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+                    activate Cat
+                      loop Từng role tới khi có quyền
+                        Cat -> Cat : checkProgramRole(role, principal, programId)
+                        activate Cat
+                          opt DEAN/VICE_DEAN có facultyId
+                            Cat -> P : findById(programId)
+                            activate P
+                            P --> Cat : Optional<Program>
+                            deactivate P
+                          end
+                        Cat --> Cat : boolean
+                        deactivate Cat
+                      end
+                    Cat --> Cat : boolean
+                    deactivate Cat
+                  end
+                Cat --> Teach : boolean
+                deactivate Cat
+              end
+              opt Chưa có quyền qua phiên bản và có sectionIds
+                loop Từng lớp tới khi có quyền
+                  Teach -> Teach : canAccessSection(principal, sId, READ)
+                  activate Teach
+                    Teach -> Sec : findById(sId)
+                    activate Sec
+                    Sec --> Teach : Optional<CourseSection>
+                    deactivate Sec
+                    opt Tìm thấy lớp
+                      Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                      activate Teach
+                        loop Từng role tới khi có quyền
+                          Teach -> Teach : checkRoleForSection(role, principal, section)
+                          activate Teach
+                            opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                              Teach -> CR : findById(section.getCourseId())
+                              activate CR
+                              CR --> Teach : Optional<Course>
+                              deactivate CR
+                            end
+                          Teach --> Teach : boolean
+                          deactivate Teach
+                        end
+                      Teach --> Teach : boolean
+                      deactivate Teach
+                    end
+                  Teach --> Teach : boolean
+                  deactivate Teach
+                end
+              end
+              opt Chưa có quyền qua lớp và có courseIds
+                Teach -> Cat : canAccessCourse(principal, cId, READ)
+                activate Cat
+                  Cat -> CR : findById(courseId)
+                  activate CR
+                  CR --> Cat : Optional<Course>
+                  deactivate CR
+                Cat --> Teach : boolean
+                deactivate Cat
+              end
+            else LECTURER và lượt SECTION có sectionIds
+              loop Từng lớp tới khi có quyền
+                Teach -> Teach : canAccessSection(principal, sId, READ)
+                activate Teach
+                  Teach -> Sec : findById(sId)
+                  activate Sec
+                  Sec --> Teach : Optional<CourseSection>
+                  deactivate Sec
+                  opt Tìm thấy lớp
+                    Teach -> Teach : canAccessLoadedSection(principal, section, READ)
+                    activate Teach
+                      loop Từng role tới khi có quyền
+                        Teach -> Teach : checkRoleForSection(role, principal, section)
+                        activate Teach
+                          opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                            Teach -> CR : findById(section.getCourseId())
+                            activate CR
+                            CR --> Teach : Optional<Course>
+                            deactivate CR
+                          end
+                        Teach --> Teach : boolean
+                        deactivate Teach
+                      end
+                    Teach --> Teach : boolean
+                    deactivate Teach
+                  end
+                Teach --> Teach : boolean
+                deactivate Teach
+              end
+            end
+          Teach --> Teach : boolean
+          deactivate Teach
+        end
+      Teach --> Auth : boolean
+      deactivate Teach
+    Auth --> Q : boolean
+    deactivate Auth
+    break Không có quyền xem lượt đo
+      Q --> C : throw AccessDeniedException
+      C -> E : handleAccessDeniedException(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client : HTTP 403 · ErrorResponse
+      Client --> UI : HttpErrorResponse
+    end
+    Q -> SR : countByRunId(runId)
+    activate SR
+    SR --> Q : long studentResultCount
+    deactivate SR
+    Q -> AR : countByRunId(runId)
+    activate AR
+    AR --> Q : long aggregateResultCount
+    deactivate AR
+    Q -> M : toRunResponses([run], studentCounts, aggregateCounts)
+    activate M
+      opt Có lượt cần ánh xạ
+        M -> M : loadResultContext(pvIds, sectionIds, termIds, courseIds, [])
+        activate M
+          opt sectionIds không rỗng
+            M -> Sec : findAllById(sectionIds)
+            activate Sec
+            Sec --> M : List<CourseSection>
+            deactivate Sec
+          end
+          opt pvIds không rỗng
+            M -> PV : findAllById(pvIds)
+            activate PV
+            PV --> M : List<ProgramVersion>
+            deactivate PV
+          end
+          opt programIds không rỗng
+            M -> P : findAllById(programIds)
+            activate P
+            P --> M : List<Program>
+            deactivate P
+          end
+          opt termIds không rỗng
+            M -> Term : findAllById(termIds)
+            activate Term
+            Term --> M : List<Term>
+            deactivate Term
+          end
+          opt courseIds không rỗng
+            M -> CR : findAllById(courseIds)
+            activate CR
+            CR --> M : List<Course>
+            deactivate CR
+          end
+        M --> M : ResultContext
+        deactivate M
+        loop Mỗi lượt đo
+          M -> M : toScopeRefDto(run.getScopeRef())
+          activate M
+
+          M --> M : ScopeRefDto
+          deactivate M
+          M -> M : toDataSnapshotDto(run.getDataSnapshot())
+          activate M
+
+          M --> M : DataSnapshotDto
+          deactivate M
+        end
+      end
+    M --> Q : List<CalculationRunResponse>
+    deactivate M
+  Q --> S : CalculationRunResponse
+  deactivate Q
+S --> C : CalculationRunResponse
+deactivate S
+C --> Client : HTTP 200 · CalculationRunResponse
+deactivate C
+Client --> UI : ICalculationRunResponse
+activate UI
+alt Tải theo đường dẫn
+  UI -> UI : selectRun(run)
+  activate UI
+  |||
+  deactivate UI
+else Làm mới thủ công
+  UI -> UI : upsertRunInList(updated)
+  activate UI
+  |||
+  deactivate UI
+  opt SUCCESS hoặc FAILED
+    UI -> UI : stopPollingRun(updated.id)
+    activate UI
+    |||
+    deactivate UI
+    alt SUCCESS
+      UI -> UI : loadRunDetails()
+      activate UI
+      |||
+      deactivate UI
+    else FAILED
+      UI -> UI : getRunErrorMessage(updated)
+      activate UI
+      UI --> UI : string
+      deactivate UI
+    end
+  end
+else Phản hồi của một lần thăm dò
+  UI -> UI : upsertRunInList(run)
+  activate UI
+  |||
+  deactivate UI
+  alt Lượt đã kết thúc
+    UI -> UI : stopPollingRun(runId)
+    activate UI
+    |||
+    deactivate UI
+    opt SUCCESS và vẫn đang chọn lượt này
+      UI -> UI : loadRunDetails()
+      activate UI
+      |||
+      deactivate UI
+    end
+  else Lượt còn PENDING hoặc PROCESSING
+    ref over UI, C : Lặp lại getCalculationRun(runId) sau mỗi 3 giây
+  end
+end
+deactivate UI
+end
+
+group Tổng quan kết quả đo lường
+A -> UI2 : load()
+activate UI2
+UI2 -> Client : getDashboardSummary()
+activate Client
+Client --> UI2 : Observable<IDashboardSummaryResponse>
+deactivate Client
+deactivate UI2
+Client ->> C : getDashboardSummary()
+activate C
+note over Client, C : GET /api/v1/calculation-runs/dashboard-summary
+C -> S : getDashboardSummary()
+activate S
+  S -> Q : getDashboardSummary()
+  activate Q
+    Q -> S : getCurrentUserPrincipal()
+    activate S
+    S --> Q : UserPrincipal
+    deactivate S
+    alt Quản trị viên hoặc nhánh isGlobal
+      Q -> Sec : count()
+      activate Sec
+      Sec --> Q : long sectionCount
+      deactivate Sec
+      Q -> Run : findAllByOrderByStartedAtDesc()
+      activate Run
+      Run --> Q : List<CalculationRun>
+      deactivate Run
+    else Giảng viên, không kiêm quản lý khoa
+      Q -> Sec : findByLecturerIdsContaining(principal.getId())
+      activate Sec
+      Sec --> Q : List<CourseSection>
+      deactivate Sec
+    else Quản lý khoa có facultyId
+      Q -> Q : resolveFacultyScope(facultyId)
+      activate Q
+        Q -> P : findByFacultyId(facultyId)
+        activate P
+        P --> Q : List<Program>
+        deactivate P
+        opt Có programIds
+          Q -> PV : findByProgramIdIn(programIds)
+          activate PV
+          PV --> Q : List<ProgramVersion>
+          deactivate PV
+        end
+        Q -> CR : findByFacultyId(facultyId)
+        activate CR
+        CR --> Q : List<Course>
+        deactivate CR
+        opt Có courseIds
+          Q -> Sec : findByCourseIdIn(courseIds)
+          activate Sec
+          Sec --> Q : List<CourseSection>
+          deactivate Sec
+        end
+      Q --> Q : FacultyScopeIds
+      deactivate Q
+    else Quản lý khoa thiếu facultyId hoặc vai trò khác
+    end
+    opt Đã xác định visibleRuns
+      alt Chưa có lượt SUCCESS
+      else Có lượt SUCCESS gần nhất
+        Q -> SR : countByRunId(latest.getId())
+        activate SR
+        SR --> Q : long studentResultCount
+        deactivate SR
+        Q -> AR : countByRunId(latest.getId())
+        activate AR
+        AR --> Q : long aggregateResultCount
+        deactivate AR
+        Q -> M : toRunResponses([latest], studentCounts, aggregateCounts)
+        activate M
+          opt Có lượt cần ánh xạ
+            M -> M : loadResultContext(pvIds, sectionIds, termIds, courseIds, [])
+            activate M
+              opt sectionIds không rỗng
+                M -> Sec : findAllById(sectionIds)
+                activate Sec
+                Sec --> M : List<CourseSection>
+                deactivate Sec
+              end
+              opt pvIds không rỗng
+                M -> PV : findAllById(pvIds)
+                activate PV
+                PV --> M : List<ProgramVersion>
+                deactivate PV
+              end
+              opt programIds không rỗng
+                M -> P : findAllById(programIds)
+                activate P
+                P --> M : List<Program>
+                deactivate P
+              end
+              opt termIds không rỗng
+                M -> Term : findAllById(termIds)
+                activate Term
+                Term --> M : List<Term>
+                deactivate Term
+              end
+              opt courseIds không rỗng
+                M -> CR : findAllById(courseIds)
+                activate CR
+                CR --> M : List<Course>
+                deactivate CR
+              end
+            M --> M : ResultContext
+            deactivate M
+            loop Mỗi lượt đo
+              M -> M : toScopeRefDto(run.getScopeRef())
+              activate M
+
+              M --> M : ScopeRefDto
+              deactivate M
+              M -> M : toDataSnapshotDto(run.getDataSnapshot())
+              activate M
+
+              M --> M : DataSnapshotDto
+              deactivate M
+            end
+          end
+        M --> Q : List<CalculationRunResponse>
+        deactivate M
+        Q -> AR : findByRunId(latest.getId())
+        activate AR
+        AR --> Q : List<AggregateResult>
+        deactivate AR
+        Q -> Q : filterAggregatesByLevel(allAggregates, ResultLevel.CLO, principal)
+        activate Q
+          opt Chỉ có quyền giảng viên
+            Q -> Sec : findByLecturerIdsContaining(principal.getId())
+            activate Sec
+            Sec --> Q : List<CourseSection>
+            deactivate Sec
+          end
+        Q --> Q : List<AggregateResult>
+        deactivate Q
+        Q -> M : toAggregateResponses(cloAggregates)
+        activate M
+          opt Trang có kết quả
+            M -> M : loadSubjectCodes(subjectIds)
+            activate M
+              opt unique không rỗng
+                M -> Clo : findAllById(unique)
+                activate Clo
+                Clo --> M : List<Clo>
+                deactivate Clo
+              end
+              opt unique không rỗng
+                M -> Pi : findAllById(unique)
+                activate Pi
+                Pi --> M : List<Pi>
+                deactivate Pi
+              end
+              opt unique không rỗng
+                M -> Plo : findAllById(unique)
+                activate Plo
+                Plo --> M : List<Plo>
+                deactivate Plo
+              end
+            M --> M : Map<String, String>
+            deactivate M
+            M -> M : loadResultContext(pvIds, sectionIds, termIds, courseIds, assessmentIds)
+            activate M
+              opt sectionIds không rỗng
+                M -> Sec : findAllById(sectionIds)
+                activate Sec
+                Sec --> M : List<CourseSection>
+                deactivate Sec
+              end
+              opt pvIds không rỗng
+                M -> PV : findAllById(pvIds)
+                activate PV
+                PV --> M : List<ProgramVersion>
+                deactivate PV
+              end
+              opt programIds không rỗng
+                M -> P : findAllById(programIds)
+                activate P
+                P --> M : List<Program>
+                deactivate P
+              end
+              opt termIds không rỗng
+                M -> Term : findAllById(termIds)
+                activate Term
+                Term --> M : List<Term>
+                deactivate Term
+              end
+              opt courseIds không rỗng
+                M -> CR : findAllById(courseIds)
+                activate CR
+                CR --> M : List<Course>
+                deactivate CR
+              end
+              opt assessmentIds không rỗng
+                M -> Assess : findAllById(assessmentIds)
+                activate Assess
+                Assess --> M : List<Assessment>
+                deactivate Assess
+              end
+            M --> M : ResultContext
+            deactivate M
+            loop Mỗi kết quả
+              M -> M : toAggregateResponse(r, ...)
+              activate M
+                M -> M : toScopeDto(r.getScope())
+                activate M
+
+                M --> M : ScopeDto
+                deactivate M
+                M -> M : toCountsDto(r.getCounts())
+                activate M
+
+                M --> M : CountsDto
+                deactivate M
+              M --> M : AggregateResultResponse
+              deactivate M
+            end
+          end
+        M --> Q : List<AggregateResultResponse>
+        deactivate M
+        Q -> Q : filterAggregatesByLevel(allAggregates, ResultLevel.PI, principal)
+        activate Q
+        Q --> Q : List<AggregateResult>
+        deactivate Q
+        Q -> M : toAggregateResponses(piAggregates)
+        activate M
+          opt Trang có kết quả
+            M -> M : loadSubjectCodes(subjectIds)
+            activate M
+              opt unique không rỗng
+                M -> Clo : findAllById(unique)
+                activate Clo
+                Clo --> M : List<Clo>
+                deactivate Clo
+              end
+              opt unique không rỗng
+                M -> Pi : findAllById(unique)
+                activate Pi
+                Pi --> M : List<Pi>
+                deactivate Pi
+              end
+              opt unique không rỗng
+                M -> Plo : findAllById(unique)
+                activate Plo
+                Plo --> M : List<Plo>
+                deactivate Plo
+              end
+            M --> M : Map<String, String>
+            deactivate M
+            M -> M : loadResultContext(pvIds, sectionIds, termIds, courseIds, assessmentIds)
+            activate M
+              opt sectionIds không rỗng
+                M -> Sec : findAllById(sectionIds)
+                activate Sec
+                Sec --> M : List<CourseSection>
+                deactivate Sec
+              end
+              opt pvIds không rỗng
+                M -> PV : findAllById(pvIds)
+                activate PV
+                PV --> M : List<ProgramVersion>
+                deactivate PV
+              end
+              opt programIds không rỗng
+                M -> P : findAllById(programIds)
+                activate P
+                P --> M : List<Program>
+                deactivate P
+              end
+              opt termIds không rỗng
+                M -> Term : findAllById(termIds)
+                activate Term
+                Term --> M : List<Term>
+                deactivate Term
+              end
+              opt courseIds không rỗng
+                M -> CR : findAllById(courseIds)
+                activate CR
+                CR --> M : List<Course>
+                deactivate CR
+              end
+              opt assessmentIds không rỗng
+                M -> Assess : findAllById(assessmentIds)
+                activate Assess
+                Assess --> M : List<Assessment>
+                deactivate Assess
+              end
+            M --> M : ResultContext
+            deactivate M
+            loop Mỗi kết quả
+              M -> M : toAggregateResponse(r, ...)
+              activate M
+                M -> M : toScopeDto(r.getScope())
+                activate M
+
+                M --> M : ScopeDto
+                deactivate M
+                M -> M : toCountsDto(r.getCounts())
+                activate M
+
+                M --> M : CountsDto
+                deactivate M
+              M --> M : AggregateResultResponse
+              deactivate M
+            end
+          end
+        M --> Q : List<AggregateResultResponse>
+        deactivate M
+        Q -> Q : filterAggregatesByLevel(allAggregates, ResultLevel.PLO, principal)
+        activate Q
+        Q --> Q : List<AggregateResult>
+        deactivate Q
+        Q -> M : toAggregateResponses(ploAggregates)
+        activate M
+          opt Trang có kết quả
+            M -> M : loadSubjectCodes(subjectIds)
+            activate M
+              opt unique không rỗng
+                M -> Clo : findAllById(unique)
+                activate Clo
+                Clo --> M : List<Clo>
+                deactivate Clo
+              end
+              opt unique không rỗng
+                M -> Pi : findAllById(unique)
+                activate Pi
+                Pi --> M : List<Pi>
+                deactivate Pi
+              end
+              opt unique không rỗng
+                M -> Plo : findAllById(unique)
+                activate Plo
+                Plo --> M : List<Plo>
+                deactivate Plo
+              end
+            M --> M : Map<String, String>
+            deactivate M
+            M -> M : loadResultContext(pvIds, sectionIds, termIds, courseIds, assessmentIds)
+            activate M
+              opt sectionIds không rỗng
+                M -> Sec : findAllById(sectionIds)
+                activate Sec
+                Sec --> M : List<CourseSection>
+                deactivate Sec
+              end
+              opt pvIds không rỗng
+                M -> PV : findAllById(pvIds)
+                activate PV
+                PV --> M : List<ProgramVersion>
+                deactivate PV
+              end
+              opt programIds không rỗng
+                M -> P : findAllById(programIds)
+                activate P
+                P --> M : List<Program>
+                deactivate P
+              end
+              opt termIds không rỗng
+                M -> Term : findAllById(termIds)
+                activate Term
+                Term --> M : List<Term>
+                deactivate Term
+              end
+              opt courseIds không rỗng
+                M -> CR : findAllById(courseIds)
+                activate CR
+                CR --> M : List<Course>
+                deactivate CR
+              end
+              opt assessmentIds không rỗng
+                M -> Assess : findAllById(assessmentIds)
+                activate Assess
+                Assess --> M : List<Assessment>
+                deactivate Assess
+              end
+            M --> M : ResultContext
+            deactivate M
+            loop Mỗi kết quả
+              M -> M : toAggregateResponse(r, ...)
+              activate M
+                M -> M : toScopeDto(r.getScope())
+                activate M
+
+                M --> M : ScopeDto
+                deactivate M
+                M -> M : toCountsDto(r.getCounts())
+                activate M
+
+                M --> M : CountsDto
+                deactivate M
+              M --> M : AggregateResultResponse
+              deactivate M
+            end
+          end
+        M --> Q : List<AggregateResultResponse>
+        deactivate M
+      end
+    end
+  Q --> S : DashboardSummaryResponse
+  deactivate Q
+S --> C : DashboardSummaryResponse
+deactivate S
+C --> Client : HTTP 200 · DashboardSummaryResponse
+deactivate C
+Client --> UI2 : IDashboardSummaryResponse
+activate UI2
+|||
+deactivate UI2
+end
+
+group Danh sách lượt đo lường
+A -> UI : loadRuns()
+activate UI
+UI -> Client : getCalculationRuns(programVersionId, page, size)
+activate Client
+Client --> UI : Observable<IPagedResults<ICalculationRunResponse>>
+deactivate Client
+deactivate UI
+Client ->> C : listCalculationRuns(programVersionId, page, size)
+activate C
+note over Client, C : GET /api/v1/calculation-runs
+break Tham số ID hoặc phân trang vi phạm ràng buộc
+  C -> E : handleConstraintViolation(ex, request)
+  activate E
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+end
+C -> S : getCalculationRuns(programVersionId, page, size)
+activate S
+  S -> Q : getCalculationRuns(programVersionId, page, size)
+  activate Q
+    Q -> Val : validate(page, size)
+    activate Val
+    |||
+    deactivate Val
+    Q -> S : getCurrentUserPrincipal()
+    activate S
+    S --> Q : UserPrincipal
+    deactivate S
+    alt Quản trị viên hoặc nhánh isGlobal
+      alt Có bộ lọc phiên bản
+        Q -> Run : findByProgramVersionIdOrderByStartedAtDesc(programVersionId, pageable)
+        activate Run
+        Run --> Q : Page<CalculationRun>
+        deactivate Run
+      else Không lọc phiên bản
+        Q -> Run : findAllByOrderByStartedAtDesc(pageable)
+        activate Run
+        Run --> Q : Page<CalculationRun>
+        deactivate Run
+      end
+    else Giảng viên, không kiêm quản lý khoa
+      break Gửi bộ lọc programVersionId
+        Q --> C : throw AccessDeniedException
+        C -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+      Q -> Sec : findByLecturerIdsContaining(principal.getId())
+      activate Sec
+      Sec --> Q : List<CourseSection>
+      deactivate Sec
+      opt Không có lớp phụ trách
+        Q -> Pg : of([], page, size, 0)
+        activate Pg
+        Pg --> Q : PageResponse<CalculationRunResponse>
+        deactivate Pg
+      end
+    else Trưởng khoa hoặc Phó khoa
+      alt Lọc theo phiên bản
+        Q -> Auth : canAccessProgramVersion(principal, programVersionId, READ)
+        activate Auth
+          Auth -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+          activate Cat
+            opt Các đối số hợp lệ
+              Cat -> PV : findById(programVersionId)
+              activate PV
+              PV --> Cat : Optional<ProgramVersion>
+              deactivate PV
+            end
+            opt Tìm thấy phiên bản
+              Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+              activate Cat
+                loop Từng role tới khi có quyền
+                  Cat -> Cat : checkProgramRole(role, principal, programId)
+                  activate Cat
+                    opt DEAN/VICE_DEAN có facultyId
+                      Cat -> P : findById(programId)
+                      activate P
+                      P --> Cat : Optional<Program>
+                      deactivate P
+                    end
+                  Cat --> Cat : boolean
+                  deactivate Cat
+                end
+              Cat --> Cat : boolean
+              deactivate Cat
+            end
+          Cat --> Auth : boolean
+          deactivate Cat
+        Auth --> Q : boolean
+        deactivate Auth
+        break Không có quyền đọc phiên bản
+          Q --> C : throw AccessDeniedException
+          C -> E : handleAccessDeniedException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 403 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+        end
+        Q -> Run : findByProgramVersionIdOrderByStartedAtDesc(programVersionId, pageable)
+        activate Run
+        Run --> Q : Page<CalculationRun>
+        deactivate Run
+      else Không lọc phiên bản
+        opt Có facultyId
+          Q -> Q : resolveFacultyScope(facultyId)
+          activate Q
+            Q -> P : findByFacultyId(facultyId)
+            activate P
+            P --> Q : List<Program>
+            deactivate P
+            opt Có programIds
+              Q -> PV : findByProgramIdIn(programIds)
+              activate PV
+              PV --> Q : List<ProgramVersion>
+              deactivate PV
+            end
+            Q -> CR : findByFacultyId(facultyId)
+            activate CR
+            CR --> Q : List<Course>
+            deactivate CR
+            opt Có courseIds
+              Q -> Sec : findByCourseIdIn(courseIds)
+              activate Sec
+              Sec --> Q : List<CourseSection>
+              deactivate Sec
+            end
+          Q --> Q : FacultyScopeIds
+          deactivate Q
+        end
+        opt Thiếu khoa hoặc khoa không có phạm vi
+          Q -> Pg : of([], page, size, 0)
+          activate Pg
+          Pg --> Q : PageResponse<CalculationRunResponse>
+          deactivate Pg
+        end
+      end
+    else Vai trò còn lại
+      Q -> Pg : of([], page, size, 0)
+      activate Pg
+      Pg --> Q : PageResponse<CalculationRunResponse>
+      deactivate Pg
+    end
+    opt Đã lấy runPage
+      Q -> Q : countByRunIds(StudentResult.class, pageRunIds)
+      activate Q
+        Q -> Count : countByObjectIdField(mongoTemplate, documentClass, "runId", runIds)
+        activate Count
+        Count --> Q : Map<String, Long>
+        deactivate Count
+      Q --> Q : Map<String, Long>
+      deactivate Q
+      Q -> Q : countByRunIds(AggregateResult.class, pageRunIds)
+      activate Q
+        Q -> Count : countByObjectIdField(mongoTemplate, documentClass, "runId", runIds)
+        activate Count
+        Count --> Q : Map<String, Long>
+        deactivate Count
+      Q --> Q : Map<String, Long>
+      deactivate Q
+      Q -> M : toRunResponses(pageRuns, studentCounts, aggregateCounts)
+      activate M
+        opt Có lượt cần ánh xạ
+          M -> M : loadResultContext(pvIds, sectionIds, termIds, courseIds, [])
+          activate M
+            opt sectionIds không rỗng
+              M -> Sec : findAllById(sectionIds)
+              activate Sec
+              Sec --> M : List<CourseSection>
+              deactivate Sec
+            end
+            opt pvIds không rỗng
+              M -> PV : findAllById(pvIds)
+              activate PV
+              PV --> M : List<ProgramVersion>
+              deactivate PV
+            end
+            opt programIds không rỗng
+              M -> P : findAllById(programIds)
+              activate P
+              P --> M : List<Program>
+              deactivate P
+            end
+            opt termIds không rỗng
+              M -> Term : findAllById(termIds)
+              activate Term
+              Term --> M : List<Term>
+              deactivate Term
+            end
+            opt courseIds không rỗng
+              M -> CR : findAllById(courseIds)
+              activate CR
+              CR --> M : List<Course>
+              deactivate CR
+            end
+          M --> M : ResultContext
+          deactivate M
+          loop Mỗi lượt đo
+            M -> M : toScopeRefDto(run.getScopeRef())
+            activate M
+
+            M --> M : ScopeRefDto
+            deactivate M
+            M -> M : toDataSnapshotDto(run.getDataSnapshot())
+            activate M
+
+            M --> M : DataSnapshotDto
+            deactivate M
+          end
+        end
+      M --> Q : List<CalculationRunResponse>
+      deactivate M
+      Q -> Pg : of(content, runPage.getNumber(), runPage.getSize(), runPage.getTotalElements())
+      activate Pg
+      Pg --> Q : PageResponse<CalculationRunResponse>
+      deactivate Pg
+    end
+  Q --> S : PageResponse<CalculationRunResponse>
+  deactivate Q
+S --> C : PageResponse<CalculationRunResponse>
+deactivate S
+C --> Client : HTTP 200 · PageResponse<CalculationRunResponse>
+deactivate C
+Client --> UI : IPagedResults<ICalculationRunResponse>
+activate UI
+loop Mỗi lượt PENDING hoặc PROCESSING
+UI -> UI : startPollingRun(r.id)
+activate UI
+|||
+deactivate UI
+end
+opt Có kết quả, chưa chọn lượt và không đang mở chi tiết theo đường dẫn
+UI -> UI : selectRun(list[0])
+activate UI
+|||
+deactivate UI
+end
+deactivate UI
+end
+
+@enduml

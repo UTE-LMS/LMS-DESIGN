@@ -1,0 +1,194 @@
+@startuml
+!pragma teoz true
+title UC_SV01 · Nạp bộ lọc khoa cho Quản trị viên [getFaculties()] · Bản đầy đủ
+
+actor "Quản trị viên" as A
+boundary "ListStudentsComponent" as UI
+participant "FacultyService" as Client
+control "FacultyController" as FC
+participant "PageableValidationUtils" as P
+control "FacultyServiceImpl" as FS
+participant "FacultyRepository" as FR
+participant "Role" as Role
+participant "UserRepository" as UR
+entity "PageResponse" as PG
+actor "Người dùng đã đăng nhập" as A
+participant "StudentService" as Client2
+control "StudentController" as C
+control "StudentServiceImpl" as S
+participant "ObjectIdUtils" as O
+control "GlobalExceptionHandler" as E
+participant "CourseSectionRepository" as CS
+participant "EnrollmentRepository" as ER
+participant "StudentRepository" as R
+participant "StudentRepositoryCustomImpl" as RC
+
+group Nạp bộ lọc khoa cho Quản trị viên
+A -> UI : ngOnInit()
+activate UI
+  UI -> Client : getFaculties(0, 100)
+  activate Client
+  Client --> UI : Observable<IPagedResults<IFaculty>>
+  deactivate Client
+deactivate UI
+Client ->> FC : getFaculties(page, size, search, isActive)
+activate FC
+note over Client, FC : GET /api/v1/faculties
+FC -> P : validate(page, size)
+activate P
+|||
+deactivate P
+FC -> FS : getFaculties(page, size, search, isActive)
+activate FS
+  FS -> P : validate(page, size)
+  activate P
+  |||
+  deactivate P
+  FS -> FR : findAll(pageable)
+  activate FR
+  FR --> FS : Page<Faculty>
+  deactivate FR
+  loop Mỗi khoa trong trang
+    FS -> FS : toResponse(faculty)
+    activate FS
+      FS -> Role : facultyManagerRoles()
+    activate Role
+    Role --> FS : List<Role>
+    deactivate Role
+    FS -> UR : countByFacultyIdAndRolesIn(faculty.getId(), Role.facultyManagerRoles())
+    activate UR
+    UR --> FS : long
+    deactivate UR
+    FS --> FS : FacultyResponse
+    deactivate FS
+  end
+  FS -> PG : of(content, facultyPage.getNumber(), facultyPage.getSize(), facultyPage.getTotalElements())
+  activate PG
+  PG --> FS : PageResponse<FacultyResponse>
+  deactivate PG
+FS --> FC : PageResponse<FacultyResponse>
+deactivate FS
+FC --> Client : HTTP 200 · PageResponse<FacultyResponse>
+deactivate FC
+activate Client
+Client --> UI : IPagedResults<IFaculty>
+deactivate Client
+end
+
+group Xem danh sách sinh viên
+A -> UI : applyFilters()
+activate UI
+  UI -> UI : clearSelection()
+  activate UI
+  |||
+  deactivate UI
+  UI -> UI : loadStudents()
+  activate UI
+    UI -> Client2 : getStudents(this.page(), thisCount, filter)
+    activate Client2
+    Client2 --> UI : Observable<IPagedResults<IStudent>>
+    deactivate Client2
+  deactivate UI
+deactivate UI
+Client2 ->> C : getStudents(page, size, search, cohort, status, facultyId, principal)
+activate C
+note over Client2, C : GET /api/v1/students
+opt isAuthenticated()
+  C -> P : validate(page, size)
+  activate P
+  |||
+  deactivate P
+  C -> S : getStudents(resolvedPage, resolvedSize, search, cohort, status, facultyId, principal)
+  activate S
+    S -> P : validate(page, size)
+    activate P
+    |||
+    deactivate P
+    opt Có khoa trong yêu cầu
+      S -> O : requireValid(cleanFacultyId, "facultyId")
+      activate O
+      |||
+      deactivate O
+    end
+    opt principal != null && !principal.isAdmin()
+      alt principal.isFacultyManager()
+        alt Chưa được gán khoa
+          S -> PG : of([], page, size, 0L)
+          activate PG
+          PG --> S : PageResponse<StudentResponse>
+          deactivate PG
+        else Đã được gán khoa
+          break Yêu cầu khoa khác với khoa của tài khoản
+            S --> C : AccessDeniedException
+            C -> E : handleAccessDeniedException(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client2 : HTTP 403 · ErrorResponse
+          end
+        end
+      else Role.hasRole(principal.getRoles(), Role.LECTURER)
+        S -> S : resolveLecturerStudentIds(principal.getId())
+        activate S
+          opt Có giảng viên và đủ repository
+            S -> CS : findByLecturerIdsContaining(lecturerId)
+            activate CS
+            CS --> S : List<CourseSection>
+            deactivate CS
+            opt sectionIds không rỗng
+              S -> ER : findBySectionIdInAndStatus(sectionIds, EnrollmentStatus.ENROLLED)
+              activate ER
+              ER --> S : List<Enrollment>
+              deactivate ER
+            end
+          end
+        S --> S : Set<String>
+        deactivate S
+        opt Không có ID sinh viên được phép
+          S -> PG : of([], page, size, 0L)
+          activate PG
+          PG --> S : PageResponse<StudentResponse>
+          deactivate PG
+        end
+      else Vai trò khác
+        break Không có quyền xem danh sách
+          S --> C : AccessDeniedException
+          C -> E : handleAccessDeniedException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client2 : HTTP 403 · ErrorResponse
+        end
+      end
+    end
+    opt Đã xác định được phạm vi truy vấn
+      S -> R : searchStudents(search, cohort, status, effectiveFacultyId, allowedStudentIds, pageable)
+      activate R
+        R -> RC : searchStudents(search, cohort, status, facultyId, allowedStudentIds, pageable)
+        activate RC
+        RC --> R : Page<Student>
+        deactivate RC
+      R --> S : Page<Student>
+      deactivate R
+      loop Mỗi sinh viên trong trang
+        S -> S : toResponse(student)
+        activate S
+        S --> S : StudentResponse
+        deactivate S
+      end
+      S -> PG : of(content, studentPage.getNumber(), studentPage.getSize(), studentPage.getTotalElements())
+      activate PG
+      PG --> S : PageResponse<StudentResponse>
+      deactivate PG
+    end
+  S --> C : PageResponse<StudentResponse>
+  deactivate S
+  C --> Client2 : HTTP 200 · PageResponse<StudentResponse>
+  activate Client2
+  Client2 --> UI : IPagedResults<IStudent>
+  deactivate Client2
+end
+deactivate C
+end
+
+@enduml

@@ -1,0 +1,36 @@
+@startuml
+left to right direction
+actor "Quản trị viên" as ADMIN
+actor "Trưởng khoa" as DEAN
+actor "Phó khoa" as VICE_DEAN
+actor "Giảng viên" as LECTURER
+
+package "Quản lý ghi danh" {
+  usecase "Quản lý ghi danh" as Base
+  usecase "Xem ghi danh" as GD01
+  usecase "Đổi trạng thái ghi danh" as GD02
+  usecase "Nhập ghi danh một lớp" as GD03
+  usecase "Nhập ghi danh nhiều lớp" as GD04
+  GD01 .up.> Base : <<extend>>
+  GD02 .up.> Base : <<extend>>
+  GD03 .up.> Base : <<extend>>
+  GD04 .up.> Base : <<extend>>
+}
+
+ADMIN -- GD01
+DEAN -- GD01
+VICE_DEAN -- GD01
+LECTURER -- GD01
+ADMIN -- GD02
+DEAN -- GD02
+VICE_DEAN -- GD02
+LECTURER -- GD02
+ADMIN -- GD03
+DEAN -- GD03
+VICE_DEAN -- GD03
+LECTURER -- GD03
+ADMIN -- GD04
+DEAN -- GD04
+VICE_DEAN -- GD04
+LECTURER -- GD04
+@enduml

@@ -1,0 +1,18 @@
+@startuml
+title Quy trình hiện tại: Tổng hợp và truy vết chuẩn đầu ra
+start
+:Thu thập bảng điểm và thông tin đánh giá;
+if (Có điểm chi tiết và thông tin liên kết?) then (Có)
+  :Đối chiếu điểm với CLO;
+  :Thiết lập công thức trên bảng tính;
+  :Tổng hợp kết quả và lập báo cáo;
+  if (Cần kiểm tra lại kết quả?) then (Có)
+    :Tìm bảng điểm và các tệp liên quan;
+    :Đối chiếu, ghép nối dữ liệu thủ công;
+  endif
+  :Chuyển kết quả cho người liên quan;
+else (Không)
+  :Ghi nhận giới hạn và đề nghị bổ sung dữ liệu;
+endif
+stop
+@enduml

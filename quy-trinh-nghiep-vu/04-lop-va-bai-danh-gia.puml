@@ -1,0 +1,27 @@
+@startuml
+title Quy trình đề xuất 3: Lớp học phần và bài đánh giá
+|Ban lãnh đạo Khoa|
+start
+:Tạo hoặc nhập lớp học phần theo học kỳ;
+:Phân công giảng viên và nhập ghi danh;
+|Giảng viên|
+:Cập nhật ghi danh lớp phụ trách nếu cần;
+:Tạo bài đánh giá ở trạng thái nháp;
+:Thiết lập ma trận câu hỏi–CLO, điểm tối đa và tỷ lệ đóng góp;
+|Hệ thống|
+:[TỰ ĐỘNG] Tổng hợp độ phủ chuẩn đầu ra;
+|Giảng viên|
+:Kiểm tra độ phủ và ma trận;
+repeat
+  :Điều chỉnh nếu cần và yêu cầu khóa ma trận;
+  |Hệ thống|
+  :[TỰ ĐỘNG] Kiểm tra điều kiện khóa;
+  if (Chưa đủ điều kiện?) then (Có)
+    :[TỰ ĐỘNG] Thông báo lý do;
+  endif
+  |Giảng viên|
+repeat while (Chưa đủ điều kiện?) is (Có) not (Không)
+|Hệ thống|
+:[TỰ ĐỘNG] Khóa ma trận bài đánh giá;
+stop
+@enduml

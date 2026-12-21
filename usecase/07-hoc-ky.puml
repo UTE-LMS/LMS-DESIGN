@@ -1,0 +1,26 @@
+@startuml
+left to right direction
+actor "Người dùng đã đăng nhập" as User
+actor "Quản trị viên" as ADMIN
+User <|-- ADMIN
+
+package "Quản lý học kỳ" {
+  usecase "Quản lý học kỳ" as Base
+  usecase "Xem học kỳ" as HK01
+  usecase "Tạo năm học" as HK02
+  usecase "Đổi trạng thái học kỳ" as HK03
+  usecase "Xóa học kỳ" as HK04
+  usecase "Xóa năm học" as HK05
+  HK01 .up.> Base : <<extend>>
+  HK02 .up.> Base : <<extend>>
+  HK03 .up.> Base : <<extend>>
+  HK04 .up.> Base : <<extend>>
+  HK05 .up.> Base : <<extend>>
+}
+
+User -- HK01
+ADMIN -- HK02
+ADMIN -- HK03
+ADMIN -- HK04
+ADMIN -- HK05
+@enduml

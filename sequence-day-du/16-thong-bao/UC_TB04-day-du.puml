@@ -1,0 +1,59 @@
+@startuml
+!pragma teoz true
+title UC_TB04 · Đồng bộ thông báo theo trang lớp
+
+actor "Quản trị viên" as A
+control "CoverageNotificationController" as C
+control "CoverageNotificationServiceImpl" as S
+control "UserPrincipal" as P
+participant "Role" as RoleType
+control "PageableValidationUtils" as V
+participant "CourseSectionRepository" as X
+control "CoverageNotificationReconciler" as Rec
+entity "ReconcileResponse" as Result
+
+A -> C : reconcile(principal, page, size)
+activate C
+  note over A, C : POST /api/v1/notifications/reconcile
+  C -> S : reconcile(principal, page, size)
+  activate S
+    opt principal != null
+      S -> P : isAdmin()
+      activate P
+        P -> RoleType : hasRole(roles, ADMIN)
+        activate RoleType
+          RoleType --> P : boolean
+        deactivate RoleType
+        P --> S : boolean
+      deactivate P
+    end
+    break Thiếu danh tính hoặc không phải Quản trị viên
+      S --> C : AccessDeniedException
+    end
+    S -> V : validate(page, size)
+    activate V
+      break page < 0 hoặc size ngoài 1–100
+        V --> S : PageableValidationException
+      end
+      |||
+    deactivate V
+    S -> X : findAll(pageable)
+    activate X
+      X --> S : Page<CourseSection> · id ASC
+    deactivate X
+    loop Từng lớp trong trang
+      S -> Rec : reconcileSection(section)
+      activate Rec
+        ref over Rec : Đối chiếu thông báo theo lớp
+        |||
+      deactivate Rec
+    end
+    S -> Result : ReconcileResponse(page, processed, totalElements, totalPages, last)
+    activate Result
+      Result --> S : ReconcileResponse
+    deactivate Result
+    S --> C : ReconcileResponse
+  deactivate S
+  C --> A : HTTP 200 · ReconcileResponse
+deactivate C
+@enduml

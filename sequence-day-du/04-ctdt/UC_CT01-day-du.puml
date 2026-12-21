@@ -1,0 +1,206 @@
+@startuml
+!pragma teoz true
+title UC_CT01 · Tra cứu chương trình đào tạo [Danh mục phân trang] · Bản đầy đủ
+
+actor "Quản trị viên hoặc lãnh đạo khoa" as A
+participant "manager (createListManagerNoFilter)" as Manager
+boundary "ListProgramsComponent" as UI
+participant "ProgramService" as Client
+control "ProgramController" as C
+participant "PageableValidationUtils" as PgUtil
+control "ProgramServiceImpl" as B1
+participant "ProgramRepository" as PR
+participant "ProgramMapperImpl" as PM
+participant "PageResponse" as PG
+participant "ObjectIdUtils" as Obj
+actor "Người dùng đã đăng nhập" as A
+boundary "ListCurriculumVersionsComponent" as UI2
+control "GlobalExceptionHandler" as ExceptionHandler
+
+group Tra cứu chương trình đào tạo
+A -> Manager : pageChange($event)
+activate Manager
+|||
+deactivate Manager
+Manager ->> UI : fetchDataFn(query.page, query.size, searchValue(), query.sort, query.column)
+activate UI
+alt Có facultyId của lãnh đạo khoa
+  UI -> Client : getPrograms(page - 1, size, facultyId)
+else Các trường hợp còn lại
+  UI -> Client : getPrograms(page - 1, size)
+end
+activate Client
+Client --> UI : Observable<IPagedResults<IProgram>>
+deactivate Client
+UI --> Manager : Observable<IPagedResults<IProgram>>
+deactivate UI
+Client ->> C : getPrograms(page, size, facultyId, level, degree, search)
+activate C
+note over Client, C : GET /api/v1/programs
+C -> PgUtil : validate(page, size)
+activate PgUtil
+|||
+deactivate PgUtil
+C -> B1 : getPrograms(page != null ? page : PageableValidationUtils.DEFAULT_PAGE, size != null ? size : PageableValidationUtils.DEFAULT_SIZE, facultyId, level, degree,\nsearch)
+activate B1
+B1 -> PgUtil : validate(page, size)
+activate PgUtil
+|||
+deactivate PgUtil
+alt Không có bộ lọc
+  B1 -> PR : findAll(pageable)
+  activate PR
+  PR --> B1 : programPage: Page<Program>
+  deactivate PR
+  B1 -> PM : toResponseList(programPage.getContent())
+  activate PM
+    loop Mỗi program trong danh sách
+      PM -> PM : toResponse(program)
+      activate PM
+      PM --> PM : ProgramResponse
+      deactivate PM
+    end
+  PM --> B1 : List<ProgramResponse>
+  deactivate PM
+  B1 -> PG : of(content, programPage.getNumber(), programPage.getSize(), programPage.getTotalElements())
+  activate PG
+  PG --> B1 : PageResponse<ProgramResponse>
+  deactivate PG
+else Có bộ lọc
+  opt cleanFacultyId != null
+    B1 -> Obj : requireValid(cleanFacultyId, "facultyId")
+    activate Obj
+    |||
+    deactivate Obj
+  end
+  B1 -> PM : toResponseList(programs)
+  activate PM
+    loop Mỗi program trong danh sách
+      PM -> PM : toResponse(program)
+      activate PM
+      PM --> PM : ProgramResponse
+      deactivate PM
+    end
+  PM --> B1 : List<ProgramResponse>
+  deactivate PM
+  B1 -> PG : of(content, page, size, total)
+  activate PG
+  PG --> B1 : PageResponse<ProgramResponse>
+  deactivate PG
+end
+B1 --> C : PageResponse<ProgramResponse>
+deactivate B1
+C --> Client : HTTP 200 · PageResponse<ProgramResponse>
+deactivate C
+activate Client
+Client --> Manager : IPagedResults<IProgram>
+deactivate Client
+Manager -> Manager : listData()
+activate Manager
+Manager --> Manager : Paginate<IProgram>
+deactivate Manager
+end
+
+group Tra cứu chương trình đào tạo
+A -> UI2 : loadPrograms()
+activate UI2
+UI2 -> Client : getPrograms(0, 100, facultyId)
+activate Client
+Client --> UI2 : Observable<IPagedResults<IProgram>>
+deactivate Client
+deactivate UI2
+Client ->> C : getPrograms(page, size, facultyId, level, degree, search)
+activate C
+note over Client, C : GET /api/v1/programs
+C -> PgUtil : validate(page, size)
+activate PgUtil
+|||
+deactivate PgUtil
+C -> B1 : getPrograms(page != null ? page : PageableValidationUtils.DEFAULT_PAGE, size != null ? size : PageableValidationUtils.DEFAULT_SIZE, facultyId, level, degree,\nsearch)
+activate B1
+B1 -> PgUtil : validate(page, size)
+activate PgUtil
+|||
+deactivate PgUtil
+alt Không có bộ lọc
+  B1 -> PR : findAll(pageable)
+  activate PR
+  PR --> B1 : programPage: Page<Program>
+  deactivate PR
+  B1 -> PM : toResponseList(programPage.getContent())
+  activate PM
+    loop Mỗi program trong danh sách
+      PM -> PM : toResponse(program)
+      activate PM
+      PM --> PM : ProgramResponse
+      deactivate PM
+    end
+  PM --> B1 : List<ProgramResponse>
+  deactivate PM
+  B1 -> PG : of(content, programPage.getNumber(), programPage.getSize(), programPage.getTotalElements())
+  activate PG
+  PG --> B1 : PageResponse<ProgramResponse>
+  deactivate PG
+else Có bộ lọc
+  opt cleanFacultyId != null
+    B1 -> Obj : requireValid(cleanFacultyId, "facultyId")
+    activate Obj
+    |||
+    deactivate Obj
+  end
+  B1 -> PM : toResponseList(programs)
+  activate PM
+    loop Mỗi program trong danh sách
+      PM -> PM : toResponse(program)
+      activate PM
+      PM --> PM : ProgramResponse
+      deactivate PM
+    end
+  PM --> B1 : List<ProgramResponse>
+  deactivate PM
+  B1 -> PG : of(content, page, size, total)
+  activate PG
+  PG --> B1 : PageResponse<ProgramResponse>
+  deactivate PG
+end
+B1 --> C : PageResponse<ProgramResponse>
+deactivate B1
+C --> Client : HTTP 200 · PageResponse<ProgramResponse>
+deactivate C
+activate Client
+Client --> UI2 : IPagedResults<IProgram>
+deactivate Client
+end
+
+group Tra cứu chương trình đào tạo
+Client ->> C : getProgramById(id)
+activate C
+note over Client, C : GET /api/v1/programs/{id}
+C -> B1 : getProgramById(id)
+activate B1
+B1 -> Obj : requireValid(id, "id")
+activate Obj
+|||
+deactivate Obj
+B1 -> PR : findById(id)
+activate PR
+PR --> B1 : Optional<Program>
+deactivate PR
+break Không tìm thấy chương trình
+  B1 --> C : ResourceNotFoundException
+  C -> ExceptionHandler : handleResourceNotFound(ex, request)
+  activate ExceptionHandler
+  ExceptionHandler --> Client : HTTP 404 · ErrorResponse
+  deactivate ExceptionHandler
+end
+B1 -> PM : toResponse(program)
+activate PM
+PM --> B1 : ProgramResponse
+deactivate PM
+B1 --> C : ProgramResponse
+deactivate B1
+C --> Client : HTTP 200 · ProgramResponse
+deactivate C
+end
+
+@enduml

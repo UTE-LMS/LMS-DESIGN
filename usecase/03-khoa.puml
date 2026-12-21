@@ -1,0 +1,26 @@
+@startuml
+left to right direction
+actor "Người dùng đã đăng nhập" as User
+actor "Quản trị viên" as ADMIN
+User <|-- ADMIN
+
+package "Quản lý khoa" {
+  usecase "Quản lý khoa" as Base
+  usecase "Xem khoa" as KH01
+  usecase "Tạo khoa" as KH02
+  usecase "Cập nhật khoa" as KH03
+  usecase "Đổi trạng thái khoa" as KH04
+  usecase "Nhập danh sách khoa" as KH05
+  KH01 .up.> Base : <<extend>>
+  KH02 .up.> Base : <<extend>>
+  KH03 .up.> Base : <<extend>>
+  KH04 .up.> Base : <<extend>>
+  KH05 .up.> Base : <<extend>>
+}
+
+User -- KH01
+ADMIN -- KH02
+ADMIN -- KH03
+ADMIN -- KH04
+ADMIN -- KH05
+@enduml

@@ -1,0 +1,28 @@
+@startuml
+left to right direction
+actor "Người dùng đã đăng nhập" as User
+actor "Khách" as Guest
+actor "Google" as Google
+
+package "Quản lý tài khoản cá nhân" {
+  usecase "Quản lý tài khoản cá nhân" as Base
+  usecase "Đăng nhập bằng tài khoản" as TK01
+  usecase "Đăng nhập bằng Google" as TK02
+  usecase "Đăng xuất" as TK03
+  usecase "Xem và cập nhật hồ sơ" as TK04
+  usecase "Đổi mật khẩu" as TK05
+  TK01 .up.> Base : <<extend>>
+  TK02 .up.> Base : <<extend>>
+  TK03 .up.> Base : <<extend>>
+  TK04 .up.> Base : <<extend>>
+  TK05 .up.> Base : <<extend>>
+}
+
+Guest -- TK01
+Guest -- TK02
+TK02 -- Google
+User -- TK03
+User -- TK04
+User -- TK05
+User -- Base
+@enduml

@@ -1,0 +1,81 @@
+@startuml
+left to right direction
+title 02. Chương trình đào tạo, học phần và đề cương
+
+actor "Khách" as G
+actor "Quản trị viên\n(toàn hệ thống)" as A
+actor "Trưởng khoa hoặc\nPhó khoa\n(trong khoa)" as F
+actor "Người quản lý" as M
+actor "Giảng viên" as L
+
+package "Chương trình đào tạo" {
+  usecase "Tra cứu chương trình" as Goal1
+  usecase "Tra cứu chương trình đào tạo" as CT01
+  CT01 .up.> Goal1 : <<extend>>
+  usecase "Tra cứu phiên bản chương trình" as CT04
+  CT04 .up.> Goal1 : <<extend>>
+  usecase "Tra cứu PLO và PI" as CT08
+  CT08 .up.> Goal1 : <<extend>>
+  usecase "Quản lý chương trình" as Goal2
+  usecase "Tạo chương trình đào tạo" as CT02
+  CT02 .up.> Goal2 : <<extend>>
+  usecase "Cập nhật chương trình đào tạo" as CT03
+  CT03 .up.> Goal2 : <<extend>>
+  usecase "Quản lý phiên bản" as Goal3
+  usecase "Nhập phiên bản chương trình" as CT05
+  CT05 .up.> Goal3 : <<extend>>
+  usecase "Khóa phiên bản chương trình" as CT06
+  CT06 .up.> Goal3 : <<extend>>
+}
+
+package "Học phần" {
+  usecase "Tra cứu học phần" as Goal4
+  usecase "Xem học phần" as HP01
+  HP01 .down.> Goal4 : <<extend>>
+  usecase "Xem khung học phần" as HP06
+  HP06 .down.> Goal4 : <<extend>>
+  usecase "Quản lý học phần" as Goal5
+  usecase "Tạo học phần" as HP02
+  HP02 .down.> Goal5 : <<extend>>
+  usecase "Cập nhật học phần" as HP03
+  HP03 .down.> Goal5 : <<extend>>
+  usecase "Xóa học phần" as HP04
+  HP04 .down.> Goal5 : <<extend>>
+  usecase "Nhập danh sách học phần" as HP05
+  HP05 .down.> Goal5 : <<extend>>
+  usecase "Quản lý khung học phần\nvà phân công" as Goal6
+  usecase "Nhập khung học phần" as HP07
+  HP07 .down.> Goal6 : <<extend>>
+  usecase "Phân công soạn đề cương" as HP08
+  HP08 .down.> Goal6 : <<extend>>
+}
+
+package "Đề cương và liên kết CLO–PI" {
+  usecase "Tra cứu đề cương" as Goal7
+  usecase "Xem đề cương, chương và CLO" as DC01
+  DC01 .up.> Goal7 : <<extend>>
+  usecase "Xem liên kết và ma trận CLO–PI" as DC05
+  DC05 .up.> Goal7 : <<extend>>
+  usecase "Biên soạn đề cương" as Goal8
+  usecase "Nhập đề cương" as DC02
+  DC02 .up.> Goal8 : <<extend>>
+  usecase "Khóa đề cương và quản lý\nliên kết CLO–PI" as Goal9
+  usecase "Khóa đề cương" as DC03
+  DC03 .up.> Goal9 : <<extend>>
+  usecase "Nhập liên kết CLO–PI" as DC06
+  DC06 .up.> Goal9 : <<extend>>
+}
+
+A --|> M
+F --|> M
+G -- Goal1
+M -- Goal2
+M -- Goal3
+Goal4 -- G
+Goal5 -- M
+Goal6 -- M
+G -- Goal7
+M -- Goal8
+L -- Goal8
+M -- Goal9
+@enduml

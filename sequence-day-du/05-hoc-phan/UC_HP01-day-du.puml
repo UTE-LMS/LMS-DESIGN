@@ -1,0 +1,170 @@
+@startuml
+!pragma teoz true
+title UC_HP01 · Xem học phần [getCourses()] · Bản đầy đủ
+
+actor "Người dùng có quyền xem học phần" as A
+boundary "ListCoursesComponent" as UI
+participant "manager (createListManagerNoFilter)" as M
+participant "CourseService" as Client
+control "CourseController" as C
+participant "PageableValidationUtils" as PV
+control "CourseServiceImpl" as S
+participant "ObjectIdUtils" as O
+participant "CourseRepository" as CR
+control "CourseMapperImpl" as CM
+entity "PageResponse" as PG
+boundary "DetailAssessmentComponent" as UI2
+control "GlobalExceptionHandler" as E
+
+group Xem học phần
+A -> UI : toggleOnlyMyFaculty(next)
+activate UI
+  UI -> M : triggerReload()
+  activate M
+  |||
+  deactivate M
+deactivate UI
+M -> UI : fetchDataFn(query.page, query.size, searchValue(), query.sort, query.column)
+activate UI
+  alt Đã bật lọc và có khoa
+    UI -> Client : getCourses(page - 1, size, search, facultyId)
+    activate Client
+    Client --> UI : Observable<IPagedResults<ICourse>>
+    deactivate Client
+  else Các trường hợp còn lại
+    UI -> Client : getCourses(page - 1, size, search)
+    activate Client
+    Client --> UI : Observable<IPagedResults<ICourse>>
+    deactivate Client
+  end
+UI --> M : Observable<IPagedResults<ICourse>>
+deactivate UI
+Client ->> C : getCourses(page, size, search, facultyId, isActive)
+activate C
+note over Client, C : GET /api/v1/courses
+C -> PV : validate(page, size)
+activate PV
+|||
+deactivate PV
+C -> S : getCourses(page, size, search, facultyId, isActive)
+activate S
+  S -> PV : validate(page, size)
+  activate PV
+  |||
+  deactivate PV
+  alt isActive == null
+    opt Có bộ lọc khoa
+      S -> O : requireValid(cleanFacultyId, "facultyId")
+      activate O
+      |||
+      deactivate O
+    end
+    alt Có khoa và từ khóa
+      S -> CR : findByFacultyIdAndNameContainingIgnoreCaseOrFacultyIdAndCodeContainingIgnoreCase(cleanFacultyId, query, cleanFacultyId, query, pageable)
+      activate CR
+      CR --> S : Page<Course>
+      deactivate CR
+    else Chỉ có khoa
+      S -> CR : findByFacultyId(cleanFacultyId, pageable)
+      activate CR
+      CR --> S : Page<Course>
+      deactivate CR
+    else Chỉ có từ khóa
+      S -> CR : findByNameContainingIgnoreCaseOrCodeContainingIgnoreCase(query, query, pageable)
+      activate CR
+      CR --> S : Page<Course>
+      deactivate CR
+    else Không có bộ lọc
+      S -> CR : findAll(pageable)
+      activate CR
+      CR --> S : Page<Course>
+      deactivate CR
+    end
+    S -> CM : toResponseList(coursePage.getContent())
+    activate CM
+      loop Mỗi học phần
+        CM -> CM : toResponse(course)
+        activate CM
+        CM --> CM : CourseResponse
+        deactivate CM
+      end
+    CM --> S : List<CourseResponse>
+    deactivate CM
+    S -> PG : of(content, coursePage.getNumber(), coursePage.getSize(), coursePage.getTotalElements())
+    activate PG
+    PG --> S : PageResponse<CourseResponse>
+    deactivate PG
+  else isActive != null
+    opt Có bộ lọc khoa
+      S -> O : requireValid(cleanFacultyId, "facultyId")
+      activate O
+      |||
+      deactivate O
+    end
+    S -> CM : toResponseList(courses)
+    activate CM
+      loop Mỗi học phần
+        CM -> CM : toResponse(course)
+        activate CM
+        CM --> CM : CourseResponse
+        deactivate CM
+      end
+    CM --> S : List<CourseResponse>
+    deactivate CM
+    S -> PG : of(content, pageable.getPageNumber(), pageable.getPageSize(), total)
+    activate PG
+    PG --> S : PageResponse<CourseResponse>
+    deactivate PG
+  end
+S --> C : PageResponse<CourseResponse>
+deactivate S
+C --> Client : HTTP 200 · PageResponse<CourseResponse>
+deactivate C
+activate Client
+Client --> M : IPagedResults<ICourse>
+deactivate Client
+end
+
+group Xem học phần
+UI2 -> UI2 : loadCourseMeta(courseId)
+activate UI2
+  UI2 -> Client : getCourseById(courseId)
+  activate Client
+  Client --> UI2 : Observable<ICourse>
+  deactivate Client
+deactivate UI2
+Client ->> C : getCourseById(id)
+activate C
+note over Client, C : GET /api/v1/courses/{id}
+C -> S : getCourseById(id)
+activate S
+  S -> O : requireValid(id, "id")
+  activate O
+  |||
+  deactivate O
+  S -> CR : findById(id)
+  activate CR
+  CR --> S : Optional<Course>
+  deactivate CR
+  break Không tìm thấy học phần
+    S --> C : ResourceNotFoundException
+    C -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> C : ResponseEntity<ErrorResponse>
+    deactivate E
+    C --> Client : HTTP 404 · ErrorResponse
+  end
+  S -> CM : toResponse(course)
+  activate CM
+  CM --> S : CourseResponse
+  deactivate CM
+S --> C : CourseResponse
+deactivate S
+C --> Client : HTTP 200 · CourseResponse
+deactivate C
+activate Client
+Client --> UI2 : ICourse
+deactivate Client
+end
+
+@enduml

@@ -1,0 +1,350 @@
+@startuml
+!pragma teoz true
+title UC_NK02 · Xem thay đổi điểm · Bản đầy đủ
+
+actor "Quản trị viên / Trưởng khoa / Phó khoa" as A
+boundary "ListAuditLogsComponent" as UI
+participant "AuditLogService" as Client
+control "AuditLogController" as C
+control "GlobalExceptionHandler" as E
+control "api-error.util.ts" as UIErr
+control "PageableValidationUtils" as Val
+control "AuditLogQueryServiceImpl" as S
+control "ObjectIdUtils" as Oid
+participant "AuditLogRepository" as R
+entity "UserPrincipal" as P
+entity "PageResponse" as Resp
+control "audit-diff.util.ts" as Diff
+entity "Paginate" as UP
+
+group Xem thay đổi điểm
+alt Mở bản ghi có metadata SCORE_UPDATE
+  A -> UI : toggleDetail(log)
+  activate UI
+    ref over UI, Diff : Mở chi tiết bản ghi nhật ký · chọn bản ghi và nhận tóm tắt SCORE_UPDATE
+    UI -> UI : loadScoreDiffs(log.id)
+    activate UI
+      UI -> UI : cancelScoreDiffLoad()
+      activate UI
+      |||
+      deactivate UI
+      UI -> Client : getScoreDiffs(auditLogId, scoreDiffPage(), scoreDiffSize(), filter)
+      activate Client
+      Client --> UI : Observable<IPagedResults<IAuditScoreDiff>>
+      deactivate Client
+    deactivate UI
+  deactivate UI
+else Áp dụng hoặc xóa bộ lọc
+  alt Áp dụng
+    A -> UI : applyScoreDiffFilter()
+    activate UI
+      opt Đang chọn bản ghi
+        UI -> UI : loadScoreDiffs(current.id)
+        activate UI
+          UI -> UI : cancelScoreDiffLoad()
+          activate UI
+          |||
+          deactivate UI
+          UI -> Client : getScoreDiffs(auditLogId, scoreDiffPage(), scoreDiffSize(), filter)
+          activate Client
+          Client --> UI : Observable<IPagedResults<IAuditScoreDiff>>
+          deactivate Client
+        deactivate UI
+      end
+    deactivate UI
+  else Xóa bộ lọc
+    A -> UI : resetScoreDiffFilter()
+    activate UI
+      opt Đang chọn bản ghi
+        UI -> UI : loadScoreDiffs(current.id)
+        activate UI
+          UI -> UI : cancelScoreDiffLoad()
+          activate UI
+          |||
+          deactivate UI
+          UI -> Client : getScoreDiffs(auditLogId, scoreDiffPage(), scoreDiffSize(), filter)
+          activate Client
+          Client --> UI : Observable<IPagedResults<IAuditScoreDiff>>
+          deactivate Client
+        deactivate UI
+      end
+    deactivate UI
+  end
+else Đổi trang của bản ghi đang mở
+  A -> UI : onScoreDiffPaginateChange(cfg)
+  activate UI
+    opt Đang chọn bản ghi
+      UI -> UI : loadScoreDiffs(current.id)
+      activate UI
+        UI -> UI : cancelScoreDiffLoad()
+        activate UI
+        |||
+        deactivate UI
+        UI -> Client : getScoreDiffs(auditLogId, scoreDiffPage(), scoreDiffSize(), filter)
+        activate Client
+        Client --> UI : Observable<IPagedResults<IAuditScoreDiff>>
+        deactivate Client
+      deactivate UI
+    end
+  deactivate UI
+else Thử lại với bản ghi đang mở
+  A -> UI : retryScoreDiffs()
+  activate UI
+    opt Đang chọn bản ghi
+      UI -> UI : loadScoreDiffs(current.id)
+      activate UI
+        UI -> UI : cancelScoreDiffLoad()
+        activate UI
+        |||
+        deactivate UI
+        UI -> Client : getScoreDiffs(auditLogId, scoreDiffPage(), scoreDiffSize(), filter)
+        activate Client
+        Client --> UI : Observable<IPagedResults<IAuditScoreDiff>>
+        deactivate Client
+      deactivate UI
+    end
+  deactivate UI
+end
+Client ->> C : getScoreDiffs(id, search, cloCode, itemCode, page, size, principal)
+activate C
+note over Client, C : GET /api/v1/audit-logs/{id}/score-diffs
+break ID, độ dài bộ lọc hoặc khoảng phân trang không hợp lệ
+  C -> E : handleConstraintViolation(ex, request)
+  activate E
+
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+  activate UI
+  UI -> UIErr : toUserError(err)
+  activate UIErr
+  UIErr --> UI : IUserError
+  deactivate UIErr
+  deactivate UI
+end
+break page hoặc size không chuyển được sang Integer
+  C -> E : handleMethodArgumentTypeMismatch(ex, request)
+  activate E
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+  activate UI
+  UI -> UIErr : toUserError(err)
+  activate UIErr
+  UIErr --> UI : IUserError
+  deactivate UIErr
+  deactivate UI
+end
+C -> Val : validate(page, size)
+activate Val
+|||
+deactivate Val
+C -> S : getScoreDiffs(id, search, cloCode, itemCode, effectivePage, effectiveSize, principal)
+activate S
+  S -> Oid : requireValid(auditLogId, "auditLogId")
+  activate Oid
+    break ID không đúng định dạng ObjectId
+      Oid --> C : throw AppException
+      C -> E : handleAppException(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client : HTTP 400 · ErrorResponse
+      Client --> UI : HttpErrorResponse
+      activate UI
+      UI -> UIErr : toUserError(err)
+      activate UIErr
+      UIErr --> UI : IUserError
+      deactivate UIErr
+      deactivate UI
+    end
+  deactivate Oid
+  S -> Val : validate(page, size)
+  activate Val
+  |||
+  deactivate Val
+  S -> R : findById(auditLogId)
+  activate R
+  R --> S : Optional<AuditLog>
+  deactivate R
+  break Không có nhật ký mang ID đã yêu cầu
+    S --> C : throw ResourceNotFoundException
+    C -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> C : ResponseEntity<ErrorResponse>
+    deactivate E
+    C --> Client : HTTP 404 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+    activate UI
+    UI -> UIErr : toUserError(err)
+    activate UIErr
+    UIErr --> UI : IUserError
+    deactivate UIErr
+    deactivate UI
+  end
+  S -> S : verifyAuditLogFacultyAccess(auditLog, principal)
+  activate S
+    opt Có principal
+      S -> P : isAdmin()
+      activate P
+      P --> S : boolean
+      deactivate P
+      opt Không phải ADMIN
+        S -> P : isFacultyManager()
+        activate P
+        P --> S : boolean
+        deactivate P
+        break Không phải lãnh đạo khoa
+          S --> C : throw AccessDeniedException
+          C -> E : handleAccessDeniedException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 403 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+          activate UI
+          UI -> UIErr : toUserError(err)
+          activate UIErr
+          UIErr --> UI : IUserError
+          deactivate UIErr
+          deactivate UI
+        end
+        S -> P : getFacultyId()
+        activate P
+        P --> S : String facultyId hoặc null
+        deactivate P
+        break Thiếu khoa trên tài khoản hoặc facultyId của bản ghi không khớp
+          S --> C : throw AccessDeniedException
+          C -> E : handleAccessDeniedException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 403 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+          activate UI
+          UI -> UIErr : toUserError(err)
+          activate UIErr
+          UIErr --> UI : IUserError
+          deactivate UIErr
+          deactivate UI
+        end
+      end
+    end
+  deactivate S
+  alt action khác SCORE_UPDATE
+    S -> Resp : of([], page, size, 0L)
+    activate Resp
+    Resp --> S : PageResponse<AuditScoreDiffResponse>
+    deactivate Resp
+  else action == SCORE_UPDATE
+    S -> S : extractChangesList(auditLog.getBefore())
+    activate S
+    S --> S : List<Map<?, ?>> beforeChanges
+    deactivate S
+    S -> S : extractChangesList(auditLog.getAfter())
+    activate S
+    S --> S : List<Map<?, ?>> afterChanges
+    deactivate S
+    S -> S : pairScoreDiffs(beforeChanges, afterChanges)
+    activate S
+      opt Có dòng hợp lệ ở ít nhất một bản chụp
+        loop Mỗi dòng trong beforeChanges và afterChanges
+          S -> S : diffPairingKey(entry, i)
+          activate S
+            S -> S : str(entry, "scoreId")
+            activate S
+            S --> S : String hoặc null
+            deactivate S
+            opt Thiếu scoreId
+              loop studentId, itemId và cloId
+                S -> S : str(entry, key)
+                activate S
+                S --> S : String hoặc null
+                deactivate S
+              end
+            end
+          S --> S : String khóa score / cell / idx
+          deactivate S
+        end
+        loop Mỗi khóa hợp nhất · after trước, sau đó khóa riêng của before
+          loop Các trường nhận diện và người sửa
+            S -> S : str(snapshot, key)
+            activate S
+            S --> S : String hoặc null
+            deactivate S
+          end
+          loop maxScore và rawScore của các phía có mặt
+            S -> S : dbl(snapshot, key)
+            activate S
+            S --> S : Double hoặc null
+            deactivate S
+          end
+        end
+      end
+    S --> S : List<AuditScoreDiffResponse>
+    deactivate S
+    loop search, cloCode, itemCode
+      S -> S : normalizeKeyword(value)
+      activate S
+      S --> S : String hoặc null
+      deactivate S
+    end
+    loop Mỗi diff đang xét khi có bộ lọc
+      opt Lọc đích danh CLO hoặc câu hỏi
+        S -> S : equalsIgnoreCase(value, lowerTarget)
+        activate S
+        S --> S : boolean
+        deactivate S
+      end
+      opt Có search và đã khớp các bộ lọc mã
+        S -> S : containsIgnoreCase(value, lowerKeyword)
+        activate S
+        S --> S : boolean
+        deactivate S
+      end
+    end
+    S -> Resp : slice(filtered, page, size, ...)
+    activate Resp
+      Resp -> Val : validate(page, size)
+      activate Val
+      |||
+      deactivate Val
+      Resp -> Resp : of(pageItems, page, size, total)
+      activate Resp
+      Resp --> Resp : PageResponse<AuditScoreDiffResponse>
+      deactivate Resp
+    Resp --> S : PageResponse<AuditScoreDiffResponse>
+    deactivate Resp
+  end
+S --> C : PageResponse<AuditScoreDiffResponse>
+deactivate S
+C --> Client : HTTP 200 · PageResponse<AuditScoreDiffResponse>
+deactivate C
+Client --> UI : IPagedResults<IAuditScoreDiff>
+activate UI
+loop Mỗi diff trong trang
+  UI -> Diff : mapAuditScoreDiffToRow(item, idx)
+  activate Diff
+    loop Điểm trước và sau
+      Diff -> Diff : formatScoreWithMax(score, maxScore)
+      activate Diff
+      Diff --> Diff : string
+      deactivate Diff
+    end
+  Diff --> UI : IScoreUpdateRow
+  deactivate Diff
+end
+UI -> UI : scoreDiffPageConfig()
+activate UI
+  UI -> UP : new Paginate<IScoreUpdateRow>(scoreDiffPage() + 1, ..., total, limit, scoreDiffRows())
+  activate UP
+  UP --> UI : Paginate<IScoreUpdateRow>
+  deactivate UP
+UI --> UI : Paginate<IScoreUpdateRow>
+deactivate UI
+deactivate UI
+end
+
+@enduml

@@ -1,0 +1,962 @@
+@startuml
+!pragma teoz true
+title UC_DL01 · Khởi chạy đo lường · Bản đầy đủ
+
+actor "Quản trị viên / Trưởng khoa / Phó khoa / Giảng viên" as A
+boundary "CalculationsPageComponent" as UI
+participant "CalculationService" as Client
+control "CalculationController" as C
+control "GlobalExceptionHandler" as E
+control "CalculationServiceImpl" as S
+control "CalculationScopeResolver" as Res
+participant "CourseSectionRepository" as Sec
+participant "ProgramCourseRepository" as PC
+control "ScopeAuthorizationServiceImpl" as Auth
+control "TeachingScopeChecker" as Teach
+participant "CourseRepository" as CR
+control "CatalogScopeChecker" as Cat
+participant "ProgramVersionRepository" as PV
+participant "ProgramRepository" as P
+participant "CalculationRunRepository" as Run
+control "CalculationResponseAssembler" as M
+participant "TermRepository" as Term
+participant "SyllabusRepository" as Syll
+participant "CloRepository" as Clo
+participant "EnrollmentRepository" as Enr
+participant "AssessmentRepository" as Assess
+participant "AssessmentCloResultRepository" as ACR
+control "AssessmentAttainmentProcessor" as Att
+participant "ScoreRepository" as Score
+control "CourseCloCalculationEngine" as Eng
+control "ThresholdComparison" as Cmp
+entity "Assessment" as AssessDoc
+participant "StudentRepository" as Suc
+control "CalculationPersistenceHelper" as Pers
+participant "PiRepository" as Pi
+participant "PloRepository" as Plo
+participant "CloPiLinkRepository" as Link
+control "ProgramOutcomeCalculationEngine" as PO
+entity "LatestAttemptSelector.AttemptGroup" as Attempt
+participant "TermOrderingUtils" as Order
+participant "LatestAttemptSelector" as Latest
+control "PloCalculationEngine" as PE
+entity "CalculationRun" as RunDoc
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+
+group Khởi chạy đo lường
+A -> UI : triggerRun()
+activate UI
+UI -> UI : updateTriggerValidators(scope)
+activate UI
+|||
+deactivate UI
+break SECTION chưa chọn lớp hoặc quản lý khoa chọn PROGRAM nhưng thiếu phiên bản
+end
+UI -> Client : triggerCalculation(request)
+activate Client
+Client --> UI : Observable<ICalculationRunResponse>
+deactivate Client
+deactivate UI
+Client ->> C : triggerCalculation(cleanBody, principal)
+activate C
+note over Client, C : POST /api/v1/calculation-runs
+break scope bằng null
+  C -> E : handleMethodArgumentNotValid(ex, request)
+  activate E
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 400 · ErrorResponse
+  Client --> UI : HttpErrorResponse
+end
+C -> S : triggerCalculation(request, actorId)
+activate S
+  S -> Res : resolveSections(request)
+  activate Res
+    alt SECTION
+      break Thiếu sectionIds
+        Res --> C : throw BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+      Res -> Sec : findAllById(ids)
+      activate Sec
+      Sec --> Res : List<CourseSection>
+      deactivate Sec
+      break Số lớp tìm được khác số ID yêu cầu
+        Res --> C : throw ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+    else Có sectionIds chỉ định
+      Res -> Sec : findAllById(explicitIds)
+      activate Sec
+      Sec --> Res : List<CourseSection>
+      deactivate Sec
+    else Có programVersionId
+      Res -> PC : findByProgramVersionIdOrderBySemesterAscCourseIdAsc(programVersionId)
+      activate PC
+      PC --> Res : List<ProgramCourse>
+      deactivate PC
+      opt Phiên bản có học phần
+        Res -> Sec : findByCourseIdIn(courseIdsInPv)
+        activate Sec
+        Sec --> Res : List<CourseSection>
+        deactivate Sec
+      end
+    else Còn lại
+      Res -> Sec : findAll()
+      activate Sec
+      Sec --> Res : List<CourseSection>
+      deactivate Sec
+    end
+  Res --> S : List<CourseSection>
+  deactivate Res
+  S -> S : getCurrentUserPrincipal()
+  activate S
+  S --> S : UserPrincipal
+  deactivate S
+  S -> Res : verifyCurrentUserScopeAccess(request, sections, principal)
+  activate Res
+    alt Chỉ là giảng viên
+      break Ngoài SECTION hoặc gửi programVersionId
+        Res --> C : throw AccessDeniedException
+        C -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+      loop Từng lớp yêu cầu
+        Res -> Auth : canAccessLoadedSection(principal, section, WRITE)
+        activate Auth
+          Auth -> Teach : canAccessLoadedSection(principal, section, WRITE)
+          activate Teach
+            loop Từng role tới khi có quyền
+              Teach -> Teach : checkRoleForSection(role, principal, section)
+              activate Teach
+                opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                  Teach -> CR : findById(section.getCourseId())
+                  activate CR
+                  CR --> Teach : Optional<Course>
+                  deactivate CR
+                end
+              Teach --> Teach : boolean
+              deactivate Teach
+            end
+          Teach --> Auth : boolean
+          deactivate Teach
+        Auth --> Res : boolean
+        deactivate Auth
+        opt WRITE bị từ chối
+          Res -> Auth : canAccessLoadedSection(principal, section, READ)
+          activate Auth
+            Auth -> Teach : canAccessLoadedSection(principal, section, READ)
+            activate Teach
+              loop Từng role tới khi có quyền
+                Teach -> Teach : checkRoleForSection(role, principal, section)
+                activate Teach
+                  opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                    Teach -> CR : findById(section.getCourseId())
+                    activate CR
+                    CR --> Teach : Optional<Course>
+                    deactivate CR
+                  end
+                Teach --> Teach : boolean
+                deactivate Teach
+              end
+            Teach --> Auth : boolean
+            deactivate Teach
+          Auth --> Res : boolean
+          deactivate Auth
+        end
+        break Cả WRITE và READ bị từ chối
+          Res --> C : throw AccessDeniedException
+          C -> E : handleAccessDeniedException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 403 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+        end
+      end
+    else Quản lý khoa
+      break Tài khoản thiếu facultyId
+        Res --> C : throw AccessDeniedException
+        C -> E : handleAccessDeniedException(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 403 · ErrorResponse
+        Client --> UI : HttpErrorResponse
+      end
+      alt SECTION
+        loop Từng lớp yêu cầu
+          Res -> Auth : canAccessLoadedSection(principal, section, READ)
+          activate Auth
+            Auth -> Teach : canAccessLoadedSection(principal, section, READ)
+            activate Teach
+              loop Từng role tới khi có quyền
+                Teach -> Teach : checkRoleForSection(role, principal, section)
+                activate Teach
+                  opt DEAN/VICE_DEAN có facultyId và lớp có courseId
+                    Teach -> CR : findById(section.getCourseId())
+                    activate CR
+                    CR --> Teach : Optional<Course>
+                    deactivate CR
+                  end
+                Teach --> Teach : boolean
+                deactivate Teach
+              end
+            Teach --> Auth : boolean
+            deactivate Teach
+          Auth --> Res : boolean
+          deactivate Auth
+          break Không có quyền đọc lớp
+            Res --> C : throw AccessDeniedException
+            C -> E : handleAccessDeniedException(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 403 · ErrorResponse
+            Client --> UI : HttpErrorResponse
+          end
+        end
+        opt Có chọn phiên bản
+          Res -> Auth : canAccessProgramVersion(principal, programVersionId, READ)
+          activate Auth
+            Auth -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+            activate Cat
+              opt Các đối số hợp lệ
+                Cat -> PV : findById(programVersionId)
+                activate PV
+                PV --> Cat : Optional<ProgramVersion>
+                deactivate PV
+              end
+              opt Tìm thấy phiên bản
+                Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+                activate Cat
+                  loop Từng role tới khi có quyền
+                    Cat -> Cat : checkProgramRole(role, principal, programId)
+                    activate Cat
+                      opt DEAN/VICE_DEAN có facultyId
+                        Cat -> P : findById(programId)
+                        activate P
+                        P --> Cat : Optional<Program>
+                        deactivate P
+                      end
+                    Cat --> Cat : boolean
+                    deactivate Cat
+                  end
+                Cat --> Cat : boolean
+                deactivate Cat
+              end
+            Cat --> Auth : boolean
+            deactivate Cat
+          Auth --> Res : boolean
+          deactivate Auth
+          break Không có quyền đọc phiên bản
+            Res --> C : throw AccessDeniedException
+            C -> E : handleAccessDeniedException(ex, request)
+            activate E
+            E --> C : ResponseEntity<ErrorResponse>
+            deactivate E
+            C --> Client : HTTP 403 · ErrorResponse
+            Client --> UI : HttpErrorResponse
+          end
+        end
+      else Phạm vi khác
+        break Thiếu programVersionId
+          Res --> C : throw BusinessRuleViolationException
+          C -> E : handleBusinessRuleViolation(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 422 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+        end
+        Res -> Auth : canAccessProgramVersion(principal, programVersionId, READ)
+        activate Auth
+          Auth -> Cat : canAccessProgramVersion(principal, programVersionId, READ)
+          activate Cat
+            opt Các đối số hợp lệ
+              Cat -> PV : findById(programVersionId)
+              activate PV
+              PV --> Cat : Optional<ProgramVersion>
+              deactivate PV
+            end
+            opt Tìm thấy phiên bản
+              Cat -> Cat : canAccessProgram(principal, version.getProgramId(), READ)
+              activate Cat
+                loop Từng role tới khi có quyền
+                  Cat -> Cat : checkProgramRole(role, principal, programId)
+                  activate Cat
+                    opt DEAN/VICE_DEAN có facultyId
+                      Cat -> P : findById(programId)
+                      activate P
+                      P --> Cat : Optional<Program>
+                      deactivate P
+                    end
+                  Cat --> Cat : boolean
+                  deactivate Cat
+                end
+              Cat --> Cat : boolean
+              deactivate Cat
+            end
+          Cat --> Auth : boolean
+          deactivate Cat
+        Auth --> Res : boolean
+        deactivate Auth
+        break Không có quyền đọc phiên bản
+          Res --> C : throw AccessDeniedException
+          C -> E : handleAccessDeniedException(ex, request)
+          activate E
+          E --> C : ResponseEntity<ErrorResponse>
+          deactivate E
+          C --> Client : HTTP 403 · ErrorResponse
+          Client --> UI : HttpErrorResponse
+        end
+      end
+    end
+  deactivate Res
+  S -> Res : resolveProgramVersionId(request)
+  activate Res
+  Res --> S : String programVersionId hoặc null
+  deactivate Res
+  S -> Res : buildLockKey(request, programVersionId, sections)
+  activate Res
+  Res --> S : String lockKey
+  deactivate Res
+  S -> Run : existsByLockKeyAndStatusIn(lockKey, RUNNING_STATUSES)
+  activate Run
+  Run --> S : boolean
+  deactivate Run
+  break Có lượt PENDING/PROCESSING cùng lockKey
+    S --> C : throw BusinessRuleViolationException
+    C -> E : handleBusinessRuleViolation(ex, request)
+    activate E
+    E --> C : ResponseEntity<ErrorResponse>
+    deactivate E
+    C --> Client : HTTP 422 · ErrorResponse
+    Client --> UI : HttpErrorResponse
+  end
+  S -> Run : save(run)
+  activate Run
+  Run --> S : CalculationRun
+  deactivate Run
+  S -> S : copyRunSnapshot(run)
+  activate S
+  S --> S : CalculationRun initialSnapshot
+  deactivate S
+  par Tác vụ nền
+    ref over S : Thực thi đo lường và lưu kết quả
+  else Luồng HTTP chờ kết quả
+    alt Hoàn tất trong thời gian chờ
+      S --> C : CalculationRunResponse (SUCCESS hoặc FAILED)
+    else TimeoutException, InterruptedException hoặc ExecutionException không bọc Error
+      S -> S : toRunResponse(initialSnapshot, 0L, 0L)
+      activate S
+        S -> M : toRunResponses([initialSnapshot], ..., ...)
+        activate M
+          opt Có lượt cần ánh xạ
+            M -> M : loadResultContext(pvIds, sectionIds, termIds, courseIds, [])
+            activate M
+              opt sectionIds không rỗng
+                M -> Sec : findAllById(sectionIds)
+                activate Sec
+                Sec --> M : List<CourseSection>
+                deactivate Sec
+              end
+              opt pvIds không rỗng
+                M -> PV : findAllById(pvIds)
+                activate PV
+                PV --> M : List<ProgramVersion>
+                deactivate PV
+              end
+              opt programIds không rỗng
+                M -> P : findAllById(programIds)
+                activate P
+                P --> M : List<Program>
+                deactivate P
+              end
+              opt termIds không rỗng
+                M -> Term : findAllById(termIds)
+                activate Term
+                Term --> M : List<Term>
+                deactivate Term
+              end
+              opt courseIds không rỗng
+                M -> CR : findAllById(courseIds)
+                activate CR
+                CR --> M : List<Course>
+                deactivate CR
+              end
+            M --> M : ResultContext
+            deactivate M
+            loop Mỗi lượt đo
+              M -> M : toScopeRefDto(run.getScopeRef())
+              activate M
+
+              M --> M : ScopeRefDto
+              deactivate M
+              M -> M : toDataSnapshotDto(run.getDataSnapshot())
+              activate M
+
+              M --> M : DataSnapshotDto
+              deactivate M
+            end
+          end
+        M --> S : List<CalculationRunResponse>
+        deactivate M
+      S --> S : CalculationRunResponse
+      deactivate S
+      S --> C : CalculationRunResponse (PROCESSING)
+    else ExecutionException bọc Error
+      break ex.getCause() instanceof Error err
+        S --> C : throw err
+      end
+    end
+  end
+deactivate S
+alt PROCESSING
+  C --> Client : HTTP 202 · CalculationRunResponse
+else SUCCESS hoặc FAILED
+  C --> Client : HTTP 201 · CalculationRunResponse
+end
+deactivate C
+Client --> UI : ICalculationRunResponse
+activate UI
+UI -> UI : clearTriggerSoftTimer()
+activate UI
+|||
+deactivate UI
+UI -> UI : upsertRunInList(run)
+activate UI
+|||
+deactivate UI
+UI -> UI : selectRun(run)
+activate UI
+|||
+deactivate UI
+UI -> UI : isRunInProgress(run)
+activate UI
+UI --> UI : boolean
+deactivate UI
+alt PROCESSING
+  UI -> UI : startPollingRun(run.id)
+  activate UI
+    ref over UI, Client : Chi tiết trạng thái lượt đo
+  deactivate UI
+else FAILED
+  UI -> UI : getRunErrorMessage(run)
+  activate UI
+  UI --> UI : string
+  deactivate UI
+else SUCCESS
+end
+deactivate UI
+end
+
+group Thực thi đo lường và lưu kết quả
+A -> UI : triggerRun()
+activate UI
+UI -> Client : triggerCalculation(request)
+activate Client
+Client --> UI : Observable<ICalculationRunResponse>
+deactivate Client
+deactivate UI
+Client ->> C : triggerCalculation(cleanBody, principal)
+activate C
+note over Client, C : POST /api/v1/calculation-runs
+C -> S : triggerCalculation(request, actorId)
+activate S
+S -> S : supplyAsync(runCalculationInBackground(...))
+S -> S : executeFourLevelCalculation(run, request, sections, programVersionId)
+activate S
+  opt Có termIds
+    S -> Term : findAllById(termIds)
+    activate Term
+    Term --> S : List<Term>
+    deactivate Term
+  end
+  opt Có lớp được chọn
+    opt Có syllabusIds
+      S -> Syll : findAllById(syllabusIds)
+      activate Syll
+      Syll --> S : List<Syllabus>
+      deactivate Syll
+    end
+    opt Có đề cương
+      S -> Clo : findBySyllabusIdInOrderByCodeAsc(syllabusIds)
+      activate Clo
+      Clo --> S : List<Clo>
+      deactivate Clo
+    end
+    opt Có sectionIds
+      S -> Enr : findBySectionIdInAndStatus(sectionIds, ENROLLED)
+      activate Enr
+      Enr --> S : List<Enrollment>
+      deactivate Enr
+      S -> Assess : findBySectionIdInOrderByCodeAsc(sectionIds)
+      activate Assess
+      Assess --> S : List<Assessment>
+      deactivate Assess
+    end
+    loop Mỗi nhóm tối đa 25 lớp · nạp CLO bài đánh giá có sẵn
+      opt Có chunkSectionIds
+        S -> ACR : findBySectionIdIn(chunkSectionIds)
+        activate ACR
+        ACR --> S : List<AssessmentCloResult>
+        deactivate ACR
+      end
+      loop Mỗi lớp · chỉ lấy bài LOCKED hoặc SCORE_ENTERED
+        break Lớp thiếu đề cương
+          S --> S : throw ResourceNotFoundException
+        end
+        loop Bài SCORE_ENTERED chưa có AssessmentCloResult
+          S -> Att : recalculateAndSave(section, assessment, fallbackAt)
+          activate Att
+            Att -> Clo : findBySyllabusIdInOrderByCodeAsc([assessment.getSyllabusId()])
+            activate Clo
+            Clo --> Att : List<Clo>
+            deactivate Clo
+            Att -> Enr : findBySectionIdAndStatus(section.getId(), ENROLLED)
+            activate Enr
+            Enr --> Att : List<Enrollment>
+            deactivate Enr
+            Att -> Score : findBySectionIdAndAssessmentId(section.getId(), assessment.getId())
+            activate Score
+            Score --> Att : List<Score>
+            deactivate Score
+            Att -> Eng : computeAssessmentCloAttainment(section, assessment, cloMap, studentIds, assessmentScores, calculatedAt)
+            activate Eng
+              loop Mỗi CLO tồn tại trong đề cương và có tổng điểm tối đa dương
+                Eng -> Eng : extractCloThreshold(clo)
+                activate Eng
+                Eng --> Eng : double
+                deactivate Eng
+                loop Mỗi sinh viên có điểm của CLO
+                  Eng -> Eng : clamp01(sumScore / maxTotal)
+                  activate Eng
+                  Eng --> Eng : value: double
+                  deactivate Eng
+                  Eng -> Cmp : meetsThreshold(value, threshold)
+                  activate Cmp
+                  Cmp --> Eng : passed: boolean
+                  deactivate Cmp
+                end
+              end
+            Eng --> Att : AssessmentAttainmentComputeResult
+            deactivate Eng
+            Att -> ACR : deleteByAssessmentId(assessment.getId())
+            activate ACR
+            |||
+            deactivate ACR
+            opt Có kết quả tính lại
+              Att -> ACR : insert(computed.studentResults())
+              activate ACR
+              ACR --> Att : List<AssessmentCloResult>
+              deactivate ACR
+            end
+            Att -> AssessDoc : setAttainmentSummary(computed.summary())
+            activate AssessDoc
+            |||
+            deactivate AssessDoc
+            Att -> Assess : save(assessment)
+            activate Assess
+            Assess --> Att : Assessment
+            deactivate Assess
+          Att --> S : AssessmentAttainmentComputeResult
+          deactivate Att
+        end
+        S -> Eng : computeLevel2CourseClo(run, section, syllabus, programVersionId, clos, assessments, studentIds, level1ByAssessmentClo, acc)
+        activate Eng
+          loop Mỗi CLO có bài đóng góp với trọng số dương
+            break Tổng trọng số khác 1 ngoài sai số cho phép
+              Eng --> S : throw BusinessRuleViolationException
+            end
+            Eng -> Eng : extractCloThreshold(clo)
+            activate Eng
+            Eng --> Eng : double
+            deactivate Eng
+            loop Mỗi sinh viên
+
+              alt Đủ kết quả đóng góp
+                Eng -> Eng : clamp01(weightedValue)
+                activate Eng
+                Eng --> Eng : value: double
+                deactivate Eng
+                Eng -> Cmp : meetsThreshold(value, threshold)
+                activate Cmp
+                Cmp --> Eng : passed: boolean
+                deactivate Cmp
+              else Thiếu kết quả đóng góp
+                Eng -> Eng : insufficientResult(runId, CLO, ...)
+                activate Eng
+                Eng --> Eng : StudentResult
+                deactivate Eng
+              end
+            end
+            Eng -> Eng : buildAggregate(run.getId(), CLO, ..., batchResults, threshold, programVersionId)
+            activate Eng
+            Eng --> Eng : AggregateResult
+            deactivate Eng
+          end
+        Eng --> S : List<StudentResult>
+        deactivate Eng
+      end
+    end
+  end
+  S -> Res : groupStudentIdsByProgramVersion(cohortStudentIds, programVersionId)
+  activate Res
+    opt Có sinh viên ghi danh
+      Res -> Suc : findAllById(cohortStudentIds)
+      activate Suc
+      Suc --> Res : List<Student>
+      deactivate Suc
+    end
+  Res --> S : Map<String, Set<String>>
+  deactivate Res
+  loop Mỗi nhóm sinh viên có phiên bản CTĐT
+    S -> Pers : loadProgramCalculationInputs(programVersionId, allSectionCloResults)
+    activate Pers
+      Pers -> Pi : findByProgramVersionIdOrderByCodeAsc(programVersionId)
+      activate Pi
+      Pi --> Pers : List<Pi>
+      deactivate Pi
+      Pers -> Plo : findByProgramVersionIdOrderByCodeAsc(programVersionId)
+      activate Plo
+      Plo --> Pers : List<Plo>
+      deactivate Plo
+      Pers -> Link : findByProgramVersionId(programVersionId)
+      activate Link
+      Link --> Pers : List<CloPiLink>
+      deactivate Link
+      opt Có cloIds trong kết quả CLO
+        Pers -> Clo : findAllById(cloIds)
+        activate Clo
+        Clo --> Pers : List<Clo>
+        deactivate Clo
+      end
+    Pers --> S : ProgramCalculationInputs
+    deactivate Pers
+    S -> PO : computeProgramLevels(run, request.getScope(), request.getTermId(), null, programVersionId, pis, plos, links, courseIdByCloId, studentIds, allSectionCloResults, termMap, acc)
+    activate PO
+      PO -> PO : computeLevel3Pi(run, scope, termId, cohortLabel, programVersionId, pis, links, courseIdByCloId, studentIds, allSectionCloResults, termMap, acc)
+      activate PO
+        loop Mỗi kết quả CLO có courseId, syllabusId và sectionId
+          PO -> Attempt : add(sr, attemptKey)
+          activate Attempt
+          |||
+          deactivate Attempt
+        end
+        loop Mỗi nhóm sinh viên và học phần
+          PO -> Attempt : latestKeyByTime(termMap)
+          activate Attempt
+          opt Hai kỳ có đủ thông tin
+            Attempt -> Order : compare(candidateTerm, currentTerm)
+            activate Order
+            Order --> Attempt : int
+            deactivate Order
+          end
+          Attempt --> PO : String latestByTimeKey hoặc null
+          deactivate Attempt
+          opt Có lần học gần nhất
+            PO -> Attempt : hasComputedInAttempt(latestByTimeKey)
+            activate Attempt
+            Attempt --> PO : boolean
+            deactivate Attempt
+            opt Có kết quả đã tính
+              PO -> Attempt : resultsOfAttempt(chosenKey)
+              activate Attempt
+              Attempt --> PO : List<StudentResult>
+              deactivate Attempt
+              opt Đã có CLO trùng khóa sinh viên/CLO
+                PO -> Latest : isLaterAttempt(candidateTermId, candidateSectionId, currentTermId, currentSectionId, termMap)
+                activate Latest
+                Latest --> PO : boolean
+                deactivate Latest
+              end
+            end
+          end
+        end
+        loop Mỗi PI có liên kết đóng góp
+          PO -> PE : requireValidThreshold("PI", pi.getCode(), pi.getPassThreshold())
+          activate PE
+          PE --> PO : double hoặc BusinessRuleViolationException
+          deactivate PE
+          loop Mỗi sinh viên theo kết quả ở lần học mới nhất
+
+            alt Có dữ liệu tham gia
+              PO -> Eng : clamp01(weightedSum / weightDenom)
+              activate Eng
+              Eng --> PO : value: double
+              deactivate Eng
+              PO -> Cmp : meetsThreshold(value, threshold)
+              activate Cmp
+              Cmp --> PO : passed: boolean
+              deactivate Cmp
+            else Không có dữ liệu tham gia
+              PO -> Eng : insufficientResult(runId, PI, ...)
+              activate Eng
+              Eng --> PO : StudentResult
+              deactivate Eng
+            end
+          end
+          PO -> Eng : buildAggregate(run.getId(), PI, ..., piResults, threshold, programVersionId)
+          activate Eng
+          Eng --> PO : AggregateResult
+          deactivate Eng
+        end
+      PO --> PO : List<StudentResult>
+      deactivate PO
+      PO -> PE : computeLevel4Plo(run, scope, termId, cohortLabel, programVersionId, pis, plos, cohortStudentIds, piResults, acc)
+      activate PE
+        loop Mỗi PLO có PI trực thuộc
+          break Tổng trọng số PI khác 1 ngoài sai số cho phép
+            PE --> PO : throw BusinessRuleViolationException
+          end
+          PE -> PE : requireValidThreshold("PLO", plo.getCode(), plo.getPassThreshold())
+          activate PE
+          PE --> PE : double hoặc BusinessRuleViolationException
+          deactivate PE
+          loop Mỗi sinh viên
+
+            alt Có dữ liệu tham gia
+              PE -> Eng : clamp01(weightedSum / weightDenom)
+              activate Eng
+              Eng --> PE : value: double
+              deactivate Eng
+              PE -> Cmp : meetsThreshold(value, threshold)
+              activate Cmp
+              Cmp --> PE : passed: boolean
+              deactivate Cmp
+            else Không có dữ liệu tham gia
+              PE -> Eng : insufficientResult(runId, PLO, ...)
+              activate Eng
+              Eng --> PE : StudentResult
+              deactivate Eng
+            end
+          end
+          PE -> Eng : buildAggregate(run.getId(), PLO, ..., ploResults, threshold, programVersionId)
+          activate Eng
+          Eng --> PE : AggregateResult
+          deactivate Eng
+        end
+      deactivate PE
+    deactivate PO
+  end
+  S -> Pers : bulkInsertInBatches(acc.studentResults, StudentResult.class)
+  activate Pers
+  |||
+  deactivate Pers
+  S -> Pers : bulkInsertInBatches(acc.aggregateResults, AggregateResult.class)
+  activate Pers
+  |||
+  deactivate Pers
+  S -> RunDoc : setDataSnapshot(dataSnapshot)
+  activate RunDoc
+  |||
+  deactivate RunDoc
+S --> S : CalculationAccumulator
+deactivate S
+alt Tính và lưu thành công
+  S -> RunDoc : setStatus(SUCCESS)
+  activate RunDoc
+  |||
+  deactivate RunDoc
+  S -> RunDoc : setFinishedAt(now)
+  activate RunDoc
+  |||
+  deactivate RunDoc
+  S -> Run : save(run)
+  activate Run
+  Run --> S : CalculationRun savedRun
+  deactivate Run
+  S -> AuditWriter : record(RUN_CALCULATION, auditEntity, null, auditAfter, reason, actorId, null)
+  activate AuditWriter
+    AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+    activate AuditMapper
+      AuditMapper -> AuditMapper : sanitize(before)
+      activate AuditMapper
+      AuditMapper --> AuditMapper : null
+      deactivate AuditMapper
+      AuditMapper -> AuditMapper : sanitize(after)
+      activate AuditMapper
+      AuditMapper --> AuditMapper : Map<String, Object> sanitizedAfter
+      deactivate AuditMapper
+    AuditMapper --> AuditWriter : AuditLog
+    deactivate AuditMapper
+    AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+    activate AuditWriter
+      AuditWriter -> AuditWriter : extractFacultyIdFromObject(after)
+      activate AuditWriter
+      AuditWriter --> AuditWriter : String facultyId hoặc null
+      deactivate AuditWriter
+      opt Không có khoa từ after
+        AuditWriter -> AuditWriter : extractFacultyIdFromObject(before)
+        activate AuditWriter
+        AuditWriter --> AuditWriter : String facultyId hoặc null
+        deactivate AuditWriter
+      end
+    AuditWriter --> AuditWriter : String facultyId hoặc null
+    deactivate AuditWriter
+    AuditWriter -> AuditDoc : setFacultyId(facultyId)
+    activate AuditDoc
+    |||
+    deactivate AuditDoc
+    AuditWriter -> AuditRepo : save(auditLog)
+    activate AuditRepo
+    AuditRepo --> AuditWriter : AuditLog
+    deactivate AuditRepo
+  deactivate AuditWriter
+  S -> S : toRunResponse(savedRun, acc.studentResultsCount, acc.aggregateResultsCount)
+  activate S
+    S -> M : toRunResponses([savedRun], ..., ...)
+    activate M
+      opt Có lượt cần ánh xạ
+        M -> M : loadResultContext(pvIds, sectionIds, termIds, courseIds, [])
+        activate M
+          opt sectionIds không rỗng
+            M -> Sec : findAllById(sectionIds)
+            activate Sec
+            Sec --> M : List<CourseSection>
+            deactivate Sec
+          end
+          opt pvIds không rỗng
+            M -> PV : findAllById(pvIds)
+            activate PV
+            PV --> M : List<ProgramVersion>
+            deactivate PV
+          end
+          opt programIds không rỗng
+            M -> P : findAllById(programIds)
+            activate P
+            P --> M : List<Program>
+            deactivate P
+          end
+          opt termIds không rỗng
+            M -> Term : findAllById(termIds)
+            activate Term
+            Term --> M : List<Term>
+            deactivate Term
+          end
+          opt courseIds không rỗng
+            M -> CR : findAllById(courseIds)
+            activate CR
+            CR --> M : List<Course>
+            deactivate CR
+          end
+        M --> M : ResultContext
+        deactivate M
+        loop Mỗi lượt đo
+          M -> M : toScopeRefDto(run.getScopeRef())
+          activate M
+
+          M --> M : ScopeRefDto
+          deactivate M
+          M -> M : toDataSnapshotDto(run.getDataSnapshot())
+          activate M
+
+          M --> M : DataSnapshotDto
+          deactivate M
+        end
+      end
+    M --> S : List<CalculationRunResponse>
+    deactivate M
+  S --> S : CalculationRunResponse
+  deactivate S
+else Bắt Exception trong runCalculationInBackground
+  S -> S : resolveUserFriendlyErrorMessage(run.getId(), ex)
+  activate S
+  S --> S : String userMessage
+  deactivate S
+  S -> RunDoc : setStatus(FAILED)
+  activate RunDoc
+  |||
+  deactivate RunDoc
+  S -> RunDoc : setErrorMessage(userMessage)
+  activate RunDoc
+  |||
+  deactivate RunDoc
+  S -> RunDoc : setFinishedAt(now)
+  activate RunDoc
+  |||
+  deactivate RunDoc
+  S -> Run : save(run)
+  activate Run
+  Run --> S : CalculationRun failedRun
+  deactivate Run
+  S -> S : toRunResponse(failedRun, 0L, 0L)
+  activate S
+    S -> M : toRunResponses([failedRun], ..., ...)
+    activate M
+      opt Có lượt cần ánh xạ
+        M -> M : loadResultContext(pvIds, sectionIds, termIds, courseIds, [])
+        activate M
+          opt sectionIds không rỗng
+            M -> Sec : findAllById(sectionIds)
+            activate Sec
+            Sec --> M : List<CourseSection>
+            deactivate Sec
+          end
+          opt pvIds không rỗng
+            M -> PV : findAllById(pvIds)
+            activate PV
+            PV --> M : List<ProgramVersion>
+            deactivate PV
+          end
+          opt programIds không rỗng
+            M -> P : findAllById(programIds)
+            activate P
+            P --> M : List<Program>
+            deactivate P
+          end
+          opt termIds không rỗng
+            M -> Term : findAllById(termIds)
+            activate Term
+            Term --> M : List<Term>
+            deactivate Term
+          end
+          opt courseIds không rỗng
+            M -> CR : findAllById(courseIds)
+            activate CR
+            CR --> M : List<Course>
+            deactivate CR
+          end
+        M --> M : ResultContext
+        deactivate M
+        loop Mỗi lượt đo
+          M -> M : toScopeRefDto(run.getScopeRef())
+          activate M
+
+          M --> M : ScopeRefDto
+          deactivate M
+          M -> M : toDataSnapshotDto(run.getDataSnapshot())
+          activate M
+
+          M --> M : DataSnapshotDto
+          deactivate M
+        end
+      end
+    M --> S : List<CalculationRunResponse>
+    deactivate M
+  S --> S : CalculationRunResponse
+  deactivate S
+end
+S -->] : CalculationRunResponse
+deactivate S
+end
+
+@enduml

@@ -1,0 +1,36 @@
+@startuml
+left to right direction
+actor "Quản trị viên" as ADMIN
+actor "Trưởng khoa" as DEAN
+actor "Phó khoa" as VICE_DEAN
+actor "Giảng viên" as LECTURER
+
+package "Đo lường chuẩn đầu ra và truy vết" {
+  usecase "Đo lường chuẩn đầu ra và truy vết" as Base
+  usecase "Khởi chạy đo lường" as DL01
+  usecase "Xem lượt đo lường" as DL02
+  usecase "Xem kết quả đo lường" as DL03
+  usecase "Truy vết kết quả và điểm nguồn" as DL04
+  DL01 .up.> Base : <<extend>>
+  DL02 .up.> Base : <<extend>>
+  DL03 .up.> Base : <<extend>>
+  DL04 .up.> Base : <<extend>>
+}
+
+ADMIN -- DL01
+DEAN -- DL01
+VICE_DEAN -- DL01
+LECTURER -- DL01
+ADMIN -- DL02
+DEAN -- DL02
+VICE_DEAN -- DL02
+LECTURER -- DL02
+ADMIN -- DL03
+DEAN -- DL03
+VICE_DEAN -- DL03
+LECTURER -- DL03
+ADMIN -- DL04
+DEAN -- DL04
+VICE_DEAN -- DL04
+LECTURER -- DL04
+@enduml

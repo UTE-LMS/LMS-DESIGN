@@ -1,0 +1,665 @@
+@startuml
+!pragma teoz true
+title UC_DC01 · Xem danh sách chuẩn đầu ra học phần [getClosBySyllabus()] · Bản đầy đủ
+
+actor "Người dùng có quyền xem học phần" as A
+boundary "DetailAssessmentComponent" as UI
+participant "CloService" as Client
+control "CloController" as LC
+control "CloServiceImpl" as CL
+participant "ObjectIdUtils" as O
+participant "SyllabusRepository" as YR
+control "GlobalExceptionHandler" as E
+participant "CloRepository" as LR
+control "CloMapperImpl" as CM
+boundary "ListSyllabiComponent" as UI2
+participant "SyllabusService" as Client2
+control "SyllabusController" as C
+control "SyllabusServiceImpl" as S
+participant "CourseRepository" as CR
+participant "TermRepository" as TR
+control "SyllabusMapperImpl" as SM
+boundary "DetailSyllabusComponent" as UI3
+control "SyllabusChapterController" as CC
+control "SyllabusChapterServiceImpl" as CH
+participant "SyllabusChapterRepository" as HR
+participant "CourseService" as Client3
+control "CourseController" as C2
+control "CourseServiceImpl" as S2
+control "CourseMapperImpl" as CM2
+participant "ProgramVersionRepository" as VR
+participant "ProgramCourseRepository" as PC
+control "SyllabusDetailAssembler" as A1
+participant "CloPiLinkRepository" as MR
+participant "ProgramRepository" as PR
+participant "PiRepository" as IR
+participant "PloRepository" as OR
+control "ProgramVersionMapperImpl" as VM
+control "PiMapperImpl" as IM
+entity "PiResponse" as ID
+control "PloMapperImpl" as OM
+control "CloPiLinkMapperImpl" as LM
+
+group Xem danh sách chuẩn đầu ra học phần
+A -> UI : load()
+activate UI
+  UI -> Client : getClosBySyllabus(assessment.syllabusId)
+  activate Client
+  Client --> UI : Observable<IClo[]>
+  deactivate Client
+deactivate UI
+Client ->> LC : getClos(syllabusId)
+activate LC
+note over Client, LC : GET /api/v1/syllabi/{syllabusId}/clos
+LC -> CL : getClos(syllabusId)
+activate CL
+  CL -> CL : requireSyllabus(syllabusId)
+  activate CL
+    CL -> O : requireValid(syllabusId, "syllabusId")
+    activate O
+    |||
+    deactivate O
+    CL -> YR : findById(syllabusId)
+    activate YR
+    YR --> CL : Optional<Syllabus>
+    deactivate YR
+    break Không tìm thấy đề cương
+      CL --> LC : ResourceNotFoundException
+      LC -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> LC : ResponseEntity<ErrorResponse>
+      deactivate E
+      LC --> Client : HTTP 404 · ErrorResponse
+    end
+  CL --> CL : Syllabus
+  deactivate CL
+  CL -> LR : findBySyllabusIdOrderByCodeAsc(syllabusId)
+  activate LR
+  LR --> CL : List<Clo>
+  deactivate LR
+  CL -> CM : toResponseList(clos)
+  activate CM
+    loop Mỗi clo
+      CM -> CM : toResponse(clo)
+      activate CM
+
+      CM --> CM : CloResponse
+      deactivate CM
+    end
+  CM --> CL : List<CloResponse>
+  deactivate CM
+CL --> LC : List<CloResponse>
+deactivate CL
+LC --> Client : HTTP 200 · List<CloResponse>
+deactivate LC
+activate Client
+Client --> UI : IClo[]
+deactivate Client
+end
+
+group Xem đề cương theo học phần
+A -> UI2 : onCourseChange(courseId)
+activate UI2
+  UI2 -> UI2 : loadSyllabi(courseId)
+  activate UI2
+  UI2 -> Client2 : getSyllabiByCourse(courseId)
+  activate Client2
+  Client2 --> UI2 : Observable<ISyllabus[]>
+  deactivate Client2
+  deactivate UI2
+deactivate UI2
+Client2 ->> C : getSyllabi(courseId, status, effectiveFromTermId, search)
+activate C
+note over Client2, C : GET /api/v1/courses/{courseId}/syllabi
+C -> S : getSyllabi(courseId, status, effectiveFromTermId, search)
+activate S
+  S -> S : requireCourse(courseId)
+  activate S
+    S -> O : requireValid(courseId, "courseId")
+    activate O
+    |||
+    deactivate O
+    S -> CR : existsById(courseId)
+    activate CR
+    CR --> S : boolean
+    deactivate CR
+    break Không tìm thấy học phần
+      S --> C : ResourceNotFoundException
+      C -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client2 : HTTP 404 · ErrorResponse
+    end
+  deactivate S
+  S -> YR : findByCourseIdOrderByVersionAsc(courseId)
+  activate YR
+  YR --> S : List<Syllabus>
+  deactivate YR
+  S -> S : filterSyllabi(syllabi, null, status, effectiveFromTermId, search)
+  activate S
+    opt Có học kỳ bắt đầu
+      S -> O : requireValid(cleanTermId, "effectiveFromTermId")
+      activate O
+      |||
+      deactivate O
+    end
+  S --> S : List<Syllabus>
+  deactivate S
+  S -> S : toResponses(filtered)
+  activate S
+    opt Có đề cương để ánh xạ
+      opt Có ID học phần
+        S -> CR : findAllById(courseIds)
+        activate CR
+        CR --> S : List<Course>
+        deactivate CR
+      end
+      opt Có ID học kỳ
+        S -> TR : findAllById(termIds)
+        activate TR
+        TR --> S : List<Term>
+        deactivate TR
+      end
+      loop Mỗi đề cương
+        S -> SM : toResponse(s, course, effectiveFromTerm, effectiveToTerm)
+        activate SM
+        SM --> S : SyllabusResponse
+        deactivate SM
+      end
+    end
+  S --> S : List<SyllabusResponse>
+  deactivate S
+S --> C : List<SyllabusResponse>
+deactivate S
+C --> Client2 : HTTP 200 · List<SyllabusResponse>
+deactivate C
+activate Client2
+Client2 --> UI2 : ISyllabus[]
+deactivate Client2
+end
+
+group Xem một đề cương
+A -> UI : load()
+activate UI
+  UI -> Client2 : getSyllabusById(assessment.syllabusId)
+  activate Client2
+  Client2 --> UI : Observable<ISyllabus>
+  deactivate Client2
+deactivate UI
+Client2 ->> C : getSyllabus(id)
+activate C
+note over Client2, C : GET /api/v1/syllabi/{id}
+C -> S : getSyllabus(id)
+activate S
+  S -> S : requireSyllabus(id)
+  activate S
+    S -> O : requireValid(id, "syllabusId")
+    activate O
+    |||
+    deactivate O
+    S -> YR : findById(id)
+    activate YR
+    YR --> S : Optional<Syllabus>
+    deactivate YR
+    break Không tìm thấy đề cương
+      S --> C : ResourceNotFoundException
+      C -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client2 : HTTP 404 · ErrorResponse
+    end
+  S --> S : Syllabus
+  deactivate S
+  S -> S : toResponse(syllabus)
+  activate S
+    S -> S : toResponses([syllabus])
+    activate S
+      opt Có đề cương để ánh xạ
+        opt Có ID học phần
+          S -> CR : findAllById(courseIds)
+          activate CR
+          CR --> S : List<Course>
+          deactivate CR
+        end
+        opt Có ID học kỳ
+          S -> TR : findAllById(termIds)
+          activate TR
+          TR --> S : List<Term>
+          deactivate TR
+        end
+        loop Mỗi đề cương
+          S -> SM : toResponse(s, course, effectiveFromTerm, effectiveToTerm)
+          activate SM
+          SM --> S : SyllabusResponse
+          deactivate SM
+        end
+      end
+    S --> S : List<SyllabusResponse>
+    deactivate S
+  S --> S : SyllabusResponse
+  deactivate S
+S --> C : SyllabusResponse
+deactivate S
+C --> Client2 : HTTP 200 · SyllabusResponse
+deactivate C
+activate Client2
+Client2 --> UI : ISyllabus
+deactivate Client2
+end
+
+group Xem chương học
+UI3 -> UI3 : loadChapters(id)
+activate UI3
+  UI3 -> Client2 : getChapters(id)
+  activate Client2
+  Client2 --> UI3 : Observable<ISyllabusChapter[]>
+  deactivate Client2
+deactivate UI3
+Client2 ->> CC : getChapters(syllabusId)
+activate CC
+note over Client2, CC : GET /api/v1/syllabi/{syllabusId}/chapters
+CC -> CH : getChapters(syllabusId)
+activate CH
+  CH -> O : requireValid(syllabusId, "syllabusId")
+  activate O
+  |||
+  deactivate O
+  CH -> YR : existsById(syllabusId)
+  activate YR
+  YR --> CH : boolean
+  deactivate YR
+  break Đề cương không tồn tại
+    CH --> CC : ResourceNotFoundException
+    CC -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> CC : ResponseEntity<ErrorResponse>
+    deactivate E
+    CC --> Client2 : HTTP 404 · ErrorResponse
+  end
+  CH -> HR : findBySyllabusIdOrderByCodeAsc(syllabusId)
+  activate HR
+  HR --> CH : List<SyllabusChapter>
+  deactivate HR
+  CH -> CH : toResponses(chapters, cloRepository)
+  activate CH
+    opt Có ID CLO trong các chương
+      CH -> LR : findAllById(allCloIds)
+      activate LR
+      LR --> CH : List<Clo>
+      deactivate LR
+    end
+    CH -> CH : toResponses(chapters, cloMap)
+    activate CH
+      loop Mỗi chương
+        CH -> CH : toResponse(ch, safeCloMap)
+        activate CH
+
+        CH --> CH : SyllabusChapterResponse
+        deactivate CH
+      end
+    CH --> CH : List<SyllabusChapterResponse>
+    deactivate CH
+  CH --> CH : List<SyllabusChapterResponse>
+  deactivate CH
+CH --> CC : List<SyllabusChapterResponse>
+deactivate CH
+CC --> Client2 : HTTP 200 · List<SyllabusChapterResponse>
+deactivate CC
+activate Client2
+Client2 --> UI3 : ISyllabusChapter[]
+deactivate Client2
+end
+
+group Xem một chuẩn đầu ra học phần
+Client -> Client : getCloById(id)
+Client ->> LC : getClo(id)
+activate LC
+note over Client, LC : GET /api/v1/clos/{id}
+LC -> CL : getClo(id)
+activate CL
+  CL -> CL : requireClo(id)
+  activate CL
+    CL -> O : requireValid(id, "cloId")
+    activate O
+    |||
+    deactivate O
+    CL -> LR : findById(id)
+    activate LR
+    LR --> CL : Optional<Clo>
+    deactivate LR
+    break Không tìm thấy CLO
+      CL --> LC : ResourceNotFoundException
+      LC -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> LC : ResponseEntity<ErrorResponse>
+      deactivate E
+      LC --> Client : HTTP 404 · ErrorResponse
+    end
+  CL --> CL : Clo
+  deactivate CL
+  CL -> CM : toResponse(clo)
+  activate CM
+
+  CM --> CL : CloResponse
+  deactivate CM
+CL --> LC : CloResponse
+deactivate CL
+LC --> Client : HTTP 200 · CloResponse
+deactivate LC
+end
+
+group Đọc khoa quản lý học phần để kiểm tra nút khóa
+opt !isAdmin() và chi tiết đề cương vừa tải có courseId
+UI3 -> UI3 : loadSyllabusData(id)
+activate UI3
+  UI3 -> Client3 : getCourseById(syl.courseId)
+  activate Client3
+  Client3 --> UI3 : Observable<ICourse>
+  deactivate Client3
+deactivate UI3
+Client3 ->> C2 : getCourseById(id)
+activate C2
+note over Client3, C2 : GET /api/v1/courses/{id}
+C2 -> S2 : getCourseById(id)
+activate S2
+  S2 -> O : requireValid(id, "id")
+  activate O
+  |||
+  deactivate O
+  S2 -> CR : findById(id)
+  activate CR
+  CR --> S2 : Optional<Course>
+  deactivate CR
+  break Không tìm thấy học phần
+    S2 --> C2 : ResourceNotFoundException
+    C2 -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> C2 : ResponseEntity<ErrorResponse>
+    deactivate E
+    C2 --> Client3 : HTTP 404 · ErrorResponse
+  end
+  S2 -> CM2 : toResponse(course)
+  activate CM2
+  CM2 --> S2 : CourseResponse
+  deactivate CM2
+S2 --> C2 : CourseResponse
+deactivate S2
+C2 --> Client3 : HTTP 200 · CourseResponse
+deactivate C2
+activate Client3
+Client3 --> UI3 : ICourse
+deactivate Client3
+end
+end
+
+group Xem đề cương theo phiên bản CTĐT
+Client2 -> Client2 : getSyllabiByProgramVersion(programVersionId, courseId, status, effectiveFromTermId, search)
+Client2 ->> C : getSyllabiByProgramVersion(programVersionId, courseId, status, effectiveFromTermId, search)
+activate C
+note over Client2, C : GET /api/v1/program-versions/{programVersionId}/syllabi
+C -> S : getSyllabiByProgramVersion(programVersionId, courseId, status, effectiveFromTermId, search)
+activate S
+  S -> O : requireValid(programVersionId, "programVersionId")
+  activate O
+  |||
+  deactivate O
+  S -> VR : existsById(programVersionId)
+  activate VR
+  VR --> S : boolean
+  deactivate VR
+  break Phiên bản CTĐT không tồn tại
+    S --> C : ResourceNotFoundException
+    C -> E : handleResourceNotFound(ex, request)
+    activate E
+    E --> C : ResponseEntity<ErrorResponse>
+    deactivate E
+    C --> Client2 : HTTP 404 · ErrorResponse
+  end
+  opt Có điều kiện học phần
+    S -> O : requireValid(courseId, "courseId")
+    activate O
+    |||
+    deactivate O
+  end
+  S -> PC : findByProgramVersionIdOrderBySemesterAscCourseIdAsc(programVersionId)
+  activate PC
+  PC --> S : List<ProgramCourse>
+  deactivate PC
+  alt Không có học phần
+  else Có học phần
+    S -> YR : findByCourseIdInOrderByCourseIdAscVersionAsc(courseIds)
+    activate YR
+    YR --> S : List<Syllabus>
+    deactivate YR
+    S -> S : filterSyllabi(syllabi, courseId, status, effectiveFromTermId, search)
+    activate S
+      opt Có học kỳ bắt đầu
+        S -> O : requireValid(cleanTermId, "effectiveFromTermId")
+        activate O
+        |||
+        deactivate O
+      end
+    S --> S : List<Syllabus>
+    deactivate S
+    S -> S : toResponses(filtered)
+    activate S
+      opt Có đề cương để ánh xạ
+        opt Có ID học phần
+          S -> CR : findAllById(courseIds)
+          activate CR
+          CR --> S : List<Course>
+          deactivate CR
+        end
+        opt Có ID học kỳ
+          S -> TR : findAllById(termIds)
+          activate TR
+          TR --> S : List<Term>
+          deactivate TR
+        end
+        loop Mỗi đề cương
+          S -> SM : toResponse(s, course, effectiveFromTerm, effectiveToTerm)
+          activate SM
+          SM --> S : SyllabusResponse
+          deactivate SM
+        end
+      end
+    S --> S : List<SyllabusResponse>
+    deactivate S
+  end
+S --> C : List<SyllabusResponse>
+deactivate S
+C --> Client2 : HTTP 200 · List<SyllabusResponse>
+deactivate C
+end
+
+group Chi tiết tổng hợp đề cương
+UI3 -> UI3 : loadSyllabusData(id)
+activate UI3
+  UI3 -> Client2 : getSyllabusDetail(id)
+  activate Client2
+  Client2 --> UI3 : Observable<ISyllabusDetailResponse>
+  deactivate Client2
+deactivate UI3
+Client2 ->> C : getSyllabusDetail(id, programVersionIds)
+activate C
+note over Client2, C : GET /api/v1/syllabi/{id}/detail
+C -> S : getSyllabusDetail(id, programVersionIds)
+activate S
+  S -> S : requireSyllabus(id)
+  activate S
+    S -> O : requireValid(id, "syllabusId")
+    activate O
+    |||
+    deactivate O
+    S -> YR : findById(id)
+    activate YR
+    YR --> S : Optional<Syllabus>
+    deactivate YR
+    break Không tìm thấy đề cương
+      S --> C : ResourceNotFoundException
+      C -> E : handleResourceNotFound(ex, request)
+      activate E
+      E --> C : ResponseEntity<ErrorResponse>
+      deactivate E
+      C --> Client2 : HTTP 404 · ErrorResponse
+    end
+  S --> S : Syllabus
+  deactivate S
+  S -> S : toResponse(syllabus)
+  activate S
+    S -> S : toResponses([syllabus])
+    activate S
+      opt Có đề cương để ánh xạ
+        opt Có ID học phần
+          S -> CR : findAllById(courseIds)
+          activate CR
+          CR --> S : List<Course>
+          deactivate CR
+        end
+        opt Có ID học kỳ
+          S -> TR : findAllById(termIds)
+          activate TR
+          TR --> S : List<Term>
+          deactivate TR
+        end
+        loop Mỗi đề cương
+          S -> SM : toResponse(s, course, effectiveFromTerm, effectiveToTerm)
+          activate SM
+          SM --> S : SyllabusResponse
+          deactivate SM
+        end
+      end
+    S --> S : List<SyllabusResponse>
+    deactivate S
+  S --> S : SyllabusResponse
+  deactivate S
+  S -> A1 : assemble(syllabus, syllabusResponse, programVersionIds)
+  activate A1
+    A1 -> LR : findBySyllabusIdOrderByCodeAsc(id)
+    activate LR
+    LR --> A1 : List<Clo>
+    deactivate LR
+    A1 -> HR : findBySyllabusIdOrderByCodeAsc(id)
+    activate HR
+    HR --> A1 : List<SyllabusChapter>
+    deactivate HR
+    A1 -> MR : findBySyllabusId(id)
+    activate MR
+    MR --> A1 : List<CloPiLink>
+    deactivate MR
+    loop Mỗi id phiên bản khác rỗng được yêu cầu
+      A1 -> O : requireValid(pvId, "programVersionId")
+      activate O
+      |||
+      deactivate O
+    end
+    opt Có ID được yêu cầu hoặc suy từ liên kết
+      A1 -> VR : findAllById(requestedPvIds)
+      activate VR
+      VR --> A1 : List<ProgramVersion>
+      deactivate VR
+      opt Có phiên bản tìm được
+        A1 -> PR : findAllById(programIds)
+        activate PR
+        PR --> A1 : List<Program>
+        deactivate PR
+      end
+      A1 -> IR : findByProgramVersionIdInOrderByProgramVersionIdAscCodeAsc(requestedPvIds)
+      activate IR
+      IR --> A1 : List<Pi>
+      deactivate IR
+      A1 -> OR : findByProgramVersionIdInOrderByProgramVersionIdAscCodeAsc(requestedPvIds)
+      activate OR
+      OR --> A1 : List<Plo>
+      deactivate OR
+    end
+    loop Mỗi phiên bản cần gom dữ liệu
+      opt Tìm thấy phiên bản
+        A1 -> VM : toResponse(version, program, ploCount, piCount)
+        activate VM
+        VM --> A1 : ProgramVersionResponse
+        deactivate VM
+      end
+      loop Mỗi PI của phiên bản
+        A1 -> IM : toResponse(pi)
+        activate IM
+        IM --> A1 : PiResponse
+        deactivate IM
+        A1 -> A1 : enrichPi(piResponse, ploCodeById)
+        activate A1
+          opt PI có PLO cha
+            A1 -> ID : setPloCode(...)
+            activate ID
+            |||
+            deactivate ID
+          end
+        A1 --> A1 : PiResponse
+        deactivate A1
+      end
+      A1 -> OM : toResponseList(...)
+      activate OM
+        loop Mỗi plo
+          OM -> OM : toResponse(plo)
+          activate OM
+          OM --> OM : PloResponse
+          deactivate OM
+        end
+      OM --> A1 : List<PloResponse>
+      deactivate OM
+      A1 -> LM : toResponseList(..., piCodeById)
+      activate LM
+        loop Mỗi link
+          LM -> LM : toResponse(link, ...)
+          activate LM
+          LM --> LM : CloPiLinkResponse
+          deactivate LM
+        end
+      LM --> A1 : List<CloPiLinkResponse>
+      deactivate LM
+    end
+    A1 -> CM : toResponseList(clos)
+    activate CM
+      loop Mỗi clo
+        CM -> CM : toResponse(clo)
+        activate CM
+
+        CM --> CM : CloResponse
+        deactivate CM
+      end
+    CM --> A1 : List<CloResponse>
+    deactivate CM
+    A1 -> CH : toResponses(chapters, cloRepository)
+    activate CH
+      opt Có ID CLO trong các chương
+        CH -> LR : findAllById(allCloIds)
+        activate LR
+        LR --> CH : List<Clo>
+        deactivate LR
+      end
+      CH -> CH : toResponses(chapters, cloMap)
+      activate CH
+        loop Mỗi chương
+          CH -> CH : toResponse(ch, safeCloMap)
+          activate CH
+
+          CH --> CH : SyllabusChapterResponse
+          deactivate CH
+        end
+      CH --> CH : List<SyllabusChapterResponse>
+      deactivate CH
+    CH --> A1 : List<SyllabusChapterResponse>
+    deactivate CH
+  A1 --> S : SyllabusDetailResponse
+  deactivate A1
+S --> C : SyllabusDetailResponse
+deactivate S
+C --> Client2 : HTTP 200 · SyllabusDetailResponse
+deactivate C
+activate Client2
+Client2 --> UI3 : ISyllabusDetailResponse
+deactivate Client2
+end
+
+@enduml

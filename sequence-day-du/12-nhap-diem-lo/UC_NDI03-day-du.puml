@@ -1,0 +1,442 @@
+@startuml
+!pragma teoz true
+title UC_NDI03 · Tra cứu lịch sử lô · Bản đầy đủ
+
+actor "Người dùng có quyền đọc lớp" as A
+boundary "ImportBatchesComponent" as UI
+participant "ScoreImportService" as Client
+control "ImportBatchController" as C
+control "ScopeAuthorizationServiceImpl" as Auth
+control "TeachingScopeChecker" as T
+participant "CourseSectionRepository" as XR
+control "CatalogScopeChecker" as K
+participant "CourseRepository" as CR
+control "ImportBatchServiceImpl" as S
+participant "ObjectIdUtils" as O
+control "GlobalExceptionHandler" as E
+participant "AssessmentRepository" as AR
+participant "ImportBatchRepository" as BR
+participant "UserRepository" as UR
+control "ImportBatchMapperImpl" as M
+entity "ImportBatchResponse" as D
+participant "PageableValidationUtils" as P
+participant "ImportRowErrorRepository" as ER
+entity "PageResponse" as PG
+
+group Tra cứu lịch sử lô
+A -> UI : load()
+activate UI
+  UI -> Client : listBatches(a.sectionId ?? '', a.id)
+  activate Client
+  Client --> UI : Observable<IImportBatch[]>
+  deactivate Client
+deactivate UI
+Client ->> C : listBatches(sectionId, assessmentId)
+activate C
+note over Client, C : GET /api/v1/sections/{sectionId}/assessments/{assessmentId}/import-batches
+C -> Auth : canAccessSection(principal, sectionId, AccessType.READ)
+activate Auth
+  Auth -> T : canAccessSection(principal, sectionId, accessType)
+  activate T
+    T -> XR : findById(sectionId)
+    activate XR
+    XR --> T : Optional<CourseSection>
+    deactivate XR
+    opt Tìm thấy lớp
+      T -> T : canAccessLoadedSection(principal, section, AccessType.READ)
+      activate T
+        opt Đang kiểm tra READ
+          T -> K : isAssignedLecturer(section, principal.getId())
+          activate K
+          K --> T : boolean
+          deactivate K
+        end
+        opt Chưa được cấp quyền đọc theo danh sách phân công
+          loop Mỗi vai trò đến khi được cấp quyền
+            T -> T : checkRoleForSection(role, principal, section)
+            activate T
+              opt Vai trò LECTURER
+                T -> K : isAssignedLecturer(section, principal.getId())
+                activate K
+                K --> T : boolean
+                deactivate K
+              end
+              opt Vai trò DEAN hoặc VICE_DEAN và có đủ định danh
+                T -> CR : findById(section.getCourseId())
+                activate CR
+                CR --> T : Optional<Course>
+                deactivate CR
+              end
+            T --> T : boolean
+            deactivate T
+          end
+        end
+      T --> T : boolean
+      deactivate T
+    end
+  T --> Auth : boolean
+  deactivate T
+Auth --> C : boolean
+deactivate Auth
+alt Có quyền READ trên lớp
+  C -> S : listBatches(sectionId, assessmentId)
+  activate S
+    S -> S : requireSection(sectionId)
+    activate S
+      S -> O : requireValid(sectionId, "sectionId")
+      activate O
+      |||
+      deactivate O
+      S -> XR : findById(sectionId)
+      activate XR
+      XR --> S : Optional<CourseSection>
+      deactivate XR
+      break Không tìm thấy lớp học phần
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+    S --> S : CourseSection
+    deactivate S
+    S -> S : requireSectionAssessment(section, assessmentId)
+    activate S
+      S -> O : requireValid(assessmentId, "assessmentId")
+      activate O
+      |||
+      deactivate O
+      S -> AR : findById(assessmentId)
+      activate AR
+      AR --> S : Optional<Assessment>
+      deactivate AR
+      break Không tìm thấy bài đánh giá của lớp
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+    S --> S : Assessment
+    deactivate S
+    S -> BR : findBySectionIdAndAssessmentIdOrderByCreatedAtDesc(section.getId(), assessment.getId())
+    activate BR
+    BR --> S : List<ImportBatch>
+    deactivate BR
+    S -> S : userNamesById(batches)
+    activate S
+      opt Có ID người tải lên hoặc xác nhận
+        S -> UR : findAllById(userIds)
+        activate UR
+        UR --> S : List<User>
+        deactivate UR
+      end
+    S --> S : Map<String, String>
+    deactivate S
+    loop Mỗi lô
+      S -> M : toResponse(b)
+      activate M
+        M -> M : toDto(batch.getColumnMapping())
+        activate M
+
+        M --> M : ImportColumnMappingDto
+        deactivate M
+        M -> M : toStats(batch.getStats())
+        activate M
+
+        M --> M : ImportBatchResponse.Stats
+        deactivate M
+      M --> S : ImportBatchResponse
+      deactivate M
+      S -> S : enrichBatchResponse(response, userNamesById)
+      activate S
+        opt Có ID người tải
+          S -> D : setUploadedByName(...)
+          activate D
+          |||
+          deactivate D
+        end
+        opt Có ID người xác nhận
+          S -> D : setConfirmedByName(...)
+          activate D
+          |||
+          deactivate D
+        end
+      S --> S : ImportBatchResponse
+      deactivate S
+    end
+  S --> C : List<ImportBatchResponse>
+  deactivate S
+  C --> Client : HTTP 200 · List<ImportBatchResponse>
+  activate Client
+  Client --> UI : IImportBatch[]
+  deactivate Client
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+group Đọc chi tiết lô
+Client -> Client : getBatch(id)
+activate Client
+Client --> Client : Observable<IImportBatch>
+deactivate Client
+Client ->> C : getBatch(id)
+activate C
+note over Client, C : GET /api/v1/import-batches/{id}
+C -> Auth : canAccessImportBatch(principal, id, AccessType.READ)
+activate Auth
+  Auth -> T : canAccessImportBatch(principal, id, AccessType.READ)
+  activate T
+    T -> BR : findById(batchId)
+    activate BR
+    BR --> T : Optional<ImportBatch>
+    deactivate BR
+    opt Có lô nhập
+      T -> T : canAccessSection(principal, batch.getSectionId(), AccessType.READ)
+      activate T
+        T -> XR : findById(sectionId)
+        activate XR
+        XR --> T : Optional<CourseSection>
+        deactivate XR
+        opt Có lớp
+          T -> T : canAccessLoadedSection(principal, section, AccessType.READ)
+          activate T
+            opt Đang kiểm tra READ
+              T -> K : isAssignedLecturer(section, principal.getId())
+              activate K
+              K --> T : boolean
+              deactivate K
+            end
+            opt Chưa được cấp quyền đọc theo danh sách phân công
+              loop Mỗi vai trò đến khi được cấp quyền
+                T -> T : checkRoleForSection(role, principal, section)
+                activate T
+                  opt Vai trò LECTURER
+                    T -> K : isAssignedLecturer(section, principal.getId())
+                    activate K
+                    K --> T : boolean
+                    deactivate K
+                  end
+                  opt Vai trò DEAN hoặc VICE_DEAN và có đủ định danh
+                    T -> CR : findById(section.getCourseId())
+                    activate CR
+                    CR --> T : Optional<Course>
+                    deactivate CR
+                  end
+                T --> T : boolean
+                deactivate T
+              end
+            end
+          T --> T : boolean
+          deactivate T
+        end
+      T --> T : boolean
+      deactivate T
+    end
+  T --> Auth : boolean
+  deactivate T
+Auth --> C : boolean
+deactivate Auth
+alt Có quyền READ trên lớp của lô
+  C -> S : getBatch(id)
+  activate S
+    S -> S : requireBatch(batchId)
+    activate S
+      S -> O : requireValid(batchId, "batchId")
+      activate O
+      |||
+      deactivate O
+      S -> BR : findById(batchId)
+      activate BR
+      BR --> S : Optional<ImportBatch>
+      deactivate BR
+      break Không tìm thấy lô nhập
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+    S --> S : ImportBatch
+    deactivate S
+    S -> M : toResponse(batch)
+    activate M
+      M -> M : toDto(batch.getColumnMapping())
+      activate M
+
+      M --> M : ImportColumnMappingDto
+      deactivate M
+      M -> M : toStats(batch.getStats())
+      activate M
+
+      M --> M : ImportBatchResponse.Stats
+      deactivate M
+    M --> S : ImportBatchResponse
+    deactivate M
+    S -> S : userNamesById([batch])
+    activate S
+      opt Có ID người tải lên hoặc xác nhận
+        S -> UR : findAllById(userIds)
+        activate UR
+        UR --> S : List<User>
+        deactivate UR
+      end
+    S --> S : Map<String, String>
+    deactivate S
+    S -> S : enrichBatchResponse(response, userNamesById)
+    activate S
+      opt Có ID người tải
+        S -> D : setUploadedByName(...)
+        activate D
+        |||
+        deactivate D
+      end
+      opt Có ID người xác nhận
+        S -> D : setConfirmedByName(...)
+        activate D
+        |||
+        deactivate D
+      end
+    S --> S : ImportBatchResponse
+    deactivate S
+  S --> C : ImportBatchResponse
+  deactivate S
+  C --> Client : HTTP 200 · ImportBatchResponse
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+group Tra cứu lỗi theo dòng
+UI -> UI : loadErrors(page)
+activate UI
+  UI -> Client : getErrors(batch.id, page - 1, this.errorsLimit())
+  activate Client
+  Client --> UI : Observable<IPagedResults<IImportRowError>>
+  deactivate Client
+deactivate UI
+Client ->> C : getErrors(id, page, size)
+activate C
+note over Client, C : GET /api/v1/import-batches/{id}/errors
+C -> Auth : canAccessImportBatch(principal, id, AccessType.READ)
+activate Auth
+  Auth -> T : canAccessImportBatch(principal, id, AccessType.READ)
+  activate T
+    T -> BR : findById(batchId)
+    activate BR
+    BR --> T : Optional<ImportBatch>
+    deactivate BR
+    opt Có lô nhập
+      T -> T : canAccessSection(principal, batch.getSectionId(), AccessType.READ)
+      activate T
+        T -> XR : findById(sectionId)
+        activate XR
+        XR --> T : Optional<CourseSection>
+        deactivate XR
+        opt Có lớp
+          T -> T : canAccessLoadedSection(principal, section, AccessType.READ)
+          activate T
+            opt Đang kiểm tra READ
+              T -> K : isAssignedLecturer(section, principal.getId())
+              activate K
+              K --> T : boolean
+              deactivate K
+            end
+            opt Chưa được cấp quyền đọc theo danh sách phân công
+              loop Mỗi vai trò đến khi được cấp quyền
+                T -> T : checkRoleForSection(role, principal, section)
+                activate T
+                  opt Vai trò LECTURER
+                    T -> K : isAssignedLecturer(section, principal.getId())
+                    activate K
+                    K --> T : boolean
+                    deactivate K
+                  end
+                  opt Vai trò DEAN hoặc VICE_DEAN và có đủ định danh
+                    T -> CR : findById(section.getCourseId())
+                    activate CR
+                    CR --> T : Optional<Course>
+                    deactivate CR
+                  end
+                T --> T : boolean
+                deactivate T
+              end
+            end
+          T --> T : boolean
+          deactivate T
+        end
+      T --> T : boolean
+      deactivate T
+    end
+  T --> Auth : boolean
+  deactivate T
+Auth --> C : boolean
+deactivate Auth
+alt Có quyền READ trên lớp của lô
+  C -> P : createPageable(page, size)
+  activate P
+    P -> P : validate(page, size)
+    activate P
+    |||
+    deactivate P
+  P --> C : Pageable
+  deactivate P
+  C -> S : getErrors(id, pageable)
+  activate S
+    S -> S : requireBatch(batchId)
+    activate S
+      S -> O : requireValid(batchId, "batchId")
+      activate O
+      |||
+      deactivate O
+      S -> BR : findById(batchId)
+      activate BR
+      BR --> S : Optional<ImportBatch>
+      deactivate BR
+      break Không tìm thấy lô nhập
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+    S --> S : ImportBatch
+    deactivate S
+    S -> ER : findByBatchIdOrderByRowNumberAscIdAsc(batch.getId(), pageable)
+    activate ER
+    ER --> S : Page<ImportRowError>
+    deactivate ER
+      loop Mỗi lỗi
+        S -> M : toResponse(error)
+        activate M
+        M --> S : ImportRowErrorResponse
+        deactivate M
+      end
+    S -> PG : from(springPage)
+    activate PG
+      PG -> PG : of(content, page, size, totalElements)
+      activate PG
+      PG --> PG : PageResponse<ImportRowErrorResponse>
+      deactivate PG
+    PG --> S : PageResponse<ImportRowErrorResponse>
+    deactivate PG
+  S --> C : PageResponse<ImportRowErrorResponse>
+  deactivate S
+  C --> Client : HTTP 200 · PageResponse<ImportRowErrorResponse>
+  activate Client
+  Client --> UI : IPagedResults<IImportRowError>
+  deactivate Client
+else Không đủ quyền
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

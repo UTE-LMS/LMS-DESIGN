@@ -1,0 +1,149 @@
+@startuml
+!pragma teoz true
+title UC_HK04 · Xóa học kỳ [deleteTerm()] · Bản đầy đủ
+
+actor "Quản trị viên" as A
+boundary "ListCoursesComponent" as UI
+participant "TermService" as Client
+control "TermController" as C
+control "TermServiceImpl" as S
+participant "ObjectIdUtils" as O
+participant "TermRepository" as R
+control "GlobalExceptionHandler" as E
+participant "SyllabusRepository" as YR
+participant "CourseSectionRepository" as LR
+control "AuditLogHelper" as Au
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+
+group Xóa học kỳ
+A -> UI : confirmDeleteTerm(term)
+activate UI
+  UI -> Client : deleteTerm(term.id)
+  activate Client
+  |||
+  deactivate Client
+deactivate UI
+Client ->> C : deleteTerm(id)
+activate C
+note over Client, C : DELETE /api/v1/terms/{id}
+alt Vai trò ADMIN
+  C -> S : deleteTerm(id)
+  activate S
+    S -> S : requireTerm(id)
+    activate S
+      S -> O : requireValid(id, "termId")
+      activate O
+      |||
+      deactivate O
+      S -> R : findById(id)
+      activate R
+      R --> S : Optional<Term>
+      deactivate R
+      break Không tìm thấy học kỳ
+        S --> C : ResourceNotFoundException
+        C -> E : handleResourceNotFound(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 404 · ErrorResponse
+      end
+    S --> S : Term
+    deactivate S
+    S -> S : ensureTermNotReferenced(term)
+    activate S
+      S -> YR : existsByEffectiveFromTermIdOrEffectiveToTermId(id, id)
+      activate YR
+      YR --> S : boolean
+      deactivate YR
+      break Học kỳ là kỳ bắt đầu hoặc kết thúc hiệu lực của đề cương
+        S --> C : BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+      end
+      S -> LR : existsByTermId(id)
+      activate LR
+      LR --> S : boolean
+      deactivate LR
+      break Có lớp học phần tham chiếu học kỳ
+        S --> C : BusinessRuleViolationException
+        C -> E : handleBusinessRuleViolation(ex, request)
+        activate E
+        E --> C : ResponseEntity<ErrorResponse>
+        deactivate E
+        C --> Client : HTTP 422 · ErrorResponse
+      end
+    deactivate S
+    S -> R : delete(term)
+    activate R
+    |||
+    deactivate R
+    S -> Au : record(auditService, AuditAction.DELETE, "terms", id, term, null, null)
+    activate Au
+      opt auditService != null && id != null && id không trống
+        Au -> AuditWriter : record(action, entity, before, after, reason)
+        activate AuditWriter
+          AuditWriter -> AuditWriter : resolveCurrentUserId()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : userId: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : resolveClientIp()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : ip: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+          activate AuditWriter
+            AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+            activate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(before)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedBefore: Object
+              deactivate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(after)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedAfter: Object
+              deactivate AuditMapper
+            AuditMapper --> AuditWriter : auditLog: AuditLog
+            deactivate AuditMapper
+            AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+            activate AuditWriter
+            AuditWriter --> AuditWriter : String
+            deactivate AuditWriter
+            AuditWriter -> AuditDoc : setFacultyId(...)
+            activate AuditDoc
+            |||
+            deactivate AuditDoc
+            AuditWriter -> AuditRepo : save(auditLog)
+            activate AuditRepo
+            AuditRepo --> AuditWriter : saved: AuditLog
+            deactivate AuditRepo
+          |||
+          deactivate AuditWriter
+        |||
+        deactivate AuditWriter
+      end
+    deactivate Au
+  deactivate S
+  C --> Client : HTTP 204
+  activate UI
+  UI -> UI : loadTerms()
+  activate UI
+  |||
+  deactivate UI
+  deactivate UI
+else Tài khoản đã xác thực nhưng thiếu vai trò ADMIN
+  C -> E : handleAccessDeniedException(ex, request)
+  activate E
+  E --> C : ResponseEntity<ErrorResponse>
+  deactivate E
+  C --> Client : HTTP 403 · ErrorResponse
+end
+deactivate C
+end
+
+@enduml

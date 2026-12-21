@@ -1,0 +1,104 @@
+@startuml
+!pragma teoz true
+title Đối chiếu thông báo theo lớp
+
+control "CoverageNotificationReconciler" as Rec
+participant "EnrollmentRepository" as E
+participant "StudentRepository" as T
+participant "CoverageNotificationRepository" as R
+participant "CloPiLinkRepository" as L
+participant "ProgramVersionRepository" as PV
+participant "ProgramRepository" as Prog
+participant "UserRepository" as Users
+entity "CoverageNotification" as N
+
+activate Rec
+  break Lớp trống hoặc chưa gắn đề cương
+    |||
+  end
+  Rec -> E : findBySectionIdAndStatus(section.getId(), ENROLLED)
+  activate E
+    E --> Rec : active: List<Enrollment>
+  deactivate E
+  Rec -> T : findAllById(studentIds)
+  activate T
+    T --> Rec : List<Student>
+  deactivate T
+  Rec -> R : findBySectionIdAndResolvedAtIsNull(section.getId())
+  activate R
+    R --> Rec : List<CoverageNotification>
+  deactivate R
+  loop Từng phiên bản khác null, đếm theo hồ sơ đang ghi danh
+    Rec -> L : existsBySyllabusIdAndProgramVersionId(section.getSyllabusId(), versionId)
+    activate L
+      L --> Rec : boolean
+    deactivate L
+    opt Chưa có liên kết
+      Rec -> PV : findById(versionId)
+      activate PV
+        PV --> Rec : Optional<ProgramVersion>
+      deactivate PV
+      opt Có phiên bản
+        Rec -> Prog : findById(version.getProgramId())
+        activate Prog
+          Prog --> Rec : Optional<Program>
+        deactivate Prog
+        opt Xác định được chương trình và khoa
+          Rec -> Users : findByRolesContainingAndStatus(ADMIN, ACTIVE)
+          activate Users
+            Users --> Rec : List<User>
+          deactivate Users
+          Rec -> Users : findByFacultyIdAndRolesIn(program.getFacultyId(), [DEAN, VICE_DEAN])
+          activate Users
+            Users --> Rec : List<User>
+          deactivate Users
+          loop Từng người nhận hoạt động sau loại trùng, dùng lại thông báo mở cùng khóa hoặc tạo mới
+            Rec -> N : setFacultyId(program.getFacultyId())
+            activate N
+              |||
+            deactivate N
+            Rec -> N : setAffectedStudentCount(count)
+            activate N
+              |||
+            deactivate N
+            Rec -> N : setUpdatedAt(now)
+            activate N
+              |||
+            deactivate N
+            Rec -> R : save(notification)
+            activate R
+              R --> Rec : CoverageNotification
+            deactivate R
+          end
+        end
+      end
+    end
+  end
+  loop Mỗi thông báo mở chưa được dùng lại
+    opt Cùng đề cương và còn sinh viên thuộc phiên bản
+      Rec -> L : existsBySyllabusIdAndProgramVersionId(notification.getSyllabusId(), notification.getProgramVersionId())
+      activate L
+        L --> Rec : boolean
+      deactivate L
+    end
+    opt Khác đề cương, hết sinh viên thuộc phiên bản hoặc đã có liên kết
+      Rec -> N : setResolvedAt(now)
+      activate N
+        |||
+      deactivate N
+      Rec -> N : setOpenKey(null)
+      activate N
+        |||
+      deactivate N
+      Rec -> N : setUpdatedAt(now)
+      activate N
+        |||
+      deactivate N
+      Rec -> R : save(notification)
+      activate R
+        R --> Rec : CoverageNotification
+      deactivate R
+    end
+  end
+deactivate Rec
+@enduml

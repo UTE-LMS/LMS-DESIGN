@@ -1,0 +1,58 @@
+@startuml
+left to right direction
+actor "Người dùng đã đăng nhập" as User
+actor "Quản trị viên" as ADMIN
+actor "Trưởng khoa" as DEAN
+actor "Phó khoa" as VICE_DEAN
+actor "Giảng viên" as LECTURER
+User <|-- ADMIN
+User <|-- DEAN
+User <|-- VICE_DEAN
+User <|-- LECTURER
+
+package "Quản lý học phần" {
+  usecase "Quản lý học phần" as Base
+  package "Danh mục học phần" {
+    usecase "Xem học phần" as HP01
+    usecase "Tạo học phần" as HP02
+    usecase "Cập nhật học phần" as HP03
+    usecase "Xóa học phần" as HP04
+    usecase "Nhập danh sách học phần" as HP05
+    usecase "Phân công soạn đề cương" as HP08
+  }
+  package "Khung học phần của phiên bản CTĐT" {
+    usecase "Xem khung học phần" as HP06
+    usecase "Nhập khung học phần" as HP07
+  }
+  HP01 .up.> Base : <<extend>>
+  HP02 .up.> Base : <<extend>>
+  HP03 .up.> Base : <<extend>>
+  HP04 .up.> Base : <<extend>>
+  HP05 .up.> Base : <<extend>>
+  HP06 .up.> Base : <<extend>>
+  HP07 .up.> Base : <<extend>>
+  HP08 .up.> Base : <<extend>>
+}
+
+User -- Base : tra cứu
+User -- HP01
+ADMIN -- HP02
+DEAN -- HP02
+VICE_DEAN -- HP02
+ADMIN -- HP03
+DEAN -- HP03
+VICE_DEAN -- HP03
+ADMIN -- HP04
+DEAN -- HP04
+VICE_DEAN -- HP04
+ADMIN -- HP05
+DEAN -- HP05
+VICE_DEAN -- HP05
+User -- HP06
+ADMIN -- HP07
+DEAN -- HP07
+VICE_DEAN -- HP07
+ADMIN -- HP08
+DEAN -- HP08 : trong khoa
+VICE_DEAN -- HP08 : trong khoa
+@enduml

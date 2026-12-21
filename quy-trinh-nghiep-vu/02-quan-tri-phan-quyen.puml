@@ -1,0 +1,19 @@
+@startuml
+title Quy trình đề xuất 1: Quản trị nền tảng và phân quyền
+|Quản trị viên|
+start
+:Tạo hoặc nhập danh mục Khoa;
+:Khởi tạo năm học;
+|Hệ thống|
+:[TỰ ĐỘNG] Sinh 3 học kỳ;
+|Quản trị viên|
+:Tạo hoặc nhập tài khoản người dùng;
+|Hệ thống|
+:[TỰ ĐỘNG] Mã hóa mật khẩu;
+:[TỰ ĐỘNG] Yêu cầu đổi mật khẩu ở lần đăng nhập đầu tiên;
+|Quản trị viên|
+:Phân công Trưởng khoa và Phó khoa vào Khoa;
+|Hệ thống|
+:[TỰ ĐỘNG] Xác lập phạm vi dữ liệu và quyền quản lý;
+stop
+@enduml

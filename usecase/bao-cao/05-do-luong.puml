@@ -1,0 +1,45 @@
+@startuml
+left to right direction
+title 05. Đo lường chuẩn đầu ra, báo cáo và phân tích
+
+actor "Quản trị viên\n(toàn hệ thống)" as A
+actor "Trưởng khoa hoặc\nPhó khoa\n(trong khoa)" as F
+actor "Giảng viên" as L
+actor "Người dùng\nđã đăng nhập" as U
+
+package "Đo lường chuẩn đầu ra" {
+  usecase "Tổ chức đo lường" as Goal1
+  usecase "Khởi chạy đo lường" as DL01
+  DL01 .up.> Goal1 : <<extend>>
+  usecase "Xem lượt đo lường" as DL02
+  DL02 .up.> Goal1 : <<extend>>
+  usecase "Kiểm tra và truy vết kết quả" as Goal2
+  usecase "Xem kết quả đo lường" as DL03
+  DL03 .up.> Goal2 : <<extend>>
+  usecase "Truy vết kết quả và điểm nguồn" as DL04
+  DL04 .up.> Goal2 : <<extend>>
+}
+
+package "Báo cáo và phân tích" {
+  usecase "Khai thác báo cáo CLO, PI, PLO" as Goal3
+  usecase "Sinh báo cáo chuẩn đầu ra" as BC01
+  BC01 .up.> Goal3 : <<extend>>
+  usecase "Xem báo cáo chuẩn đầu ra" as BC02
+  BC02 .up.> Goal3 : <<extend>>
+  usecase "Xuất báo cáo chuẩn đầu ra" as BC03
+  BC03 .up.> Goal3 : <<extend>>
+  usecase "Phân tích theo phạm vi được cấp" as Goal4
+  usecase "Phân tích đa chiều" as BC04
+  BC04 .up.> Goal4 : <<extend>>
+  usecase "Xuất dữ liệu phân tích" as BC05
+  BC05 .up.> Goal4 : <<extend>>
+}
+
+A --|> U
+F --|> U
+L --|> U
+U -- Goal1
+U -- Goal2
+U -- Goal3
+U -- Goal4
+@enduml

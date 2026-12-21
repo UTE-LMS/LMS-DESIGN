@@ -1,0 +1,88 @@
+@startuml
+left to right direction
+title 01. Tài khoản, người dùng, khoa, nhật ký và thông báo
+
+actor "Khách" as G
+actor "Quản trị viên\n(toàn hệ thống)" as A
+actor "Trưởng khoa hoặc\nPhó khoa\n(trong khoa)" as F
+actor "Giảng viên" as L
+actor "Người dùng\nđã đăng nhập" as U
+actor "Google" as Google
+
+package "Tài khoản" {
+  usecase "Đăng nhập" as Goal1
+  usecase "Đăng nhập bằng tài khoản" as TK01
+  TK01 .up.> Goal1 : <<extend>>
+  usecase "Đăng nhập bằng Google" as TK02
+  TK02 .up.> Goal1 : <<extend>>
+  usecase "Quản lý tài khoản cá nhân" as Goal2
+  usecase "Đăng xuất" as TK03
+  TK03 .up.> Goal2 : <<extend>>
+  usecase "Xem và cập nhật hồ sơ" as TK04
+  TK04 .up.> Goal2 : <<extend>>
+  usecase "Đổi mật khẩu" as TK05
+  TK05 .up.> Goal2 : <<extend>>
+}
+
+package "Người dùng" {
+  usecase "Quản lý người dùng" as Goal3
+  usecase "Tạo người dùng" as ND01
+  ND01 .up.> Goal3 : <<extend>>
+  usecase "Cập nhật người dùng" as ND02
+  ND02 .up.> Goal3 : <<extend>>
+  usecase "Đổi trạng thái người dùng" as ND03
+  ND03 .up.> Goal3 : <<extend>>
+  usecase "Nhập danh sách người dùng" as ND04
+  ND04 .up.> Goal3 : <<extend>>
+  usecase "Xem danh sách người dùng" as ND05
+  ND05 .up.> Goal3 : <<extend>>
+}
+
+package "Khoa" {
+  usecase "Tra cứu danh mục khoa" as Goal4
+  usecase "Xem khoa" as KH01
+  KH01 .up.> Goal4 : <<extend>>
+  usecase "Quản lý khoa" as Goal5
+  usecase "Tạo khoa" as KH02
+  KH02 .up.> Goal5 : <<extend>>
+  usecase "Cập nhật khoa" as KH03
+  KH03 .up.> Goal5 : <<extend>>
+  usecase "Đổi trạng thái khoa" as KH04
+  KH04 .up.> Goal5 : <<extend>>
+  usecase "Nhập danh sách khoa" as KH05
+  KH05 .up.> Goal5 : <<extend>>
+}
+
+package "Nhật ký kiểm toán" {
+  usecase "Kiểm tra lịch sử thao tác" as Goal6
+  usecase "Tra cứu nhật ký kiểm toán" as NK01
+  NK01 .up.> Goal6 : <<extend>>
+  usecase "Xem thay đổi điểm" as NK02
+  NK02 .up.> Goal6 : <<extend>>
+}
+
+package "Thông báo thiếu liên kết CLO–PI" {
+  usecase "Theo dõi thông báo" as TB01
+  usecase "Đánh dấu đã đọc" as TB02
+  usecase "Xem sinh viên ảnh hưởng" as TB03
+  usecase "Đồng bộ thông báo theo trang lớp" as TB04
+  TB02 .up.> TB01 : <<extend>>
+  TB03 .up.> TB01 : <<extend>>
+  TB04 .up.> TB01 : <<extend>>
+}
+
+A -- TB01
+F -- TB01
+A -- TB04
+A --|> U
+F --|> U
+L --|> U
+G -- Goal1
+TK02 -- Google
+U -- Goal2
+A -- Goal3
+G -- Goal4
+A -- Goal5
+A -- Goal6
+F -- Goal6
+@enduml

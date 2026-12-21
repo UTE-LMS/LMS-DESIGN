@@ -1,0 +1,37 @@
+@startuml
+title Quy trình đề xuất 5: Đo lường, truy vết và báo cáo
+|Người dùng có thẩm quyền|
+start
+:Chọn phạm vi và kích hoạt đo lường;
+|Hệ thống|
+:[TỰ ĐỘNG] Kiểm tra quyền\nvà dữ liệu đầu vào;
+if (Đủ dữ liệu và điều kiện tính?) then (Có)
+  :[TỰ ĐỘNG] Tổng hợp CLO học phần\ntừ CLO các bài kiểm tra;
+  :[TỰ ĐỘNG] Tổng hợp PI từ CLO;\nlấy lần học hợp lệ gần nhất nếu học lại;
+  :[TỰ ĐỘNG] Tổng hợp PLO từ các PI;
+  :[TỰ ĐỘNG] Lưu và hiển thị kết quả;
+  |Người dùng có thẩm quyền|
+  if (Cần truy vết?) then (Có)
+    :Chọn kết quả PLO, PI hoặc CLO;
+    |Hệ thống|
+    :[TỰ ĐỘNG] Hiển thị chuỗi truy vết\nđến CLO bài kiểm tra, điểm và lô nhập;
+    |Người dùng có thẩm quyền|
+    :Đối chiếu dữ liệu nguồn;
+  endif
+  :Chọn báo cáo hoặc bảng phân tích;
+  |Hệ thống|
+  :[TỰ ĐỘNG] Tổng hợp dữ liệu\ntrong phạm vi quyền;
+  :Hiển thị báo cáo và phân tích;
+  |Người dùng có thẩm quyền|
+  if (Cần xuất tệp?) then (Có)
+    :Chọn CSV hoặc Excel;
+    |Hệ thống|
+    :[TỰ ĐỘNG] Tạo tệp báo cáo;
+    |Người dùng có thẩm quyền|
+    :Tải tệp báo cáo;
+  endif
+else (Không)
+  :[TỰ ĐỘNG] Thông báo dữ liệu\nhoặc điều kiện còn thiếu;
+endif
+stop
+@enduml

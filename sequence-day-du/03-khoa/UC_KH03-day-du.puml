@@ -1,0 +1,239 @@
+@startuml
+!pragma teoz true
+title UC_KH03 · Cập nhật tên và mô tả khoa · Bản đầy đủ
+
+actor "Quản trị viên" as A
+boundary "ListFacultiesComponent" as UI
+participant "FacultyService" as Client
+control "FacultyController" as C
+control "FacultyServiceImpl" as S
+control "ObjectIdUtils" as Id
+participant "FacultyRepository" as F
+participant "ProgramRepository" as Programs
+participant "ProgramVersionRepository" as Ver
+entity "faculty: Faculty" as K
+control "AuditLogHelper" as Audit
+control "AuditServiceImpl" as AuditWriter
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+participant "UserRepository" as Users
+control "createListManagerNoFilter" as Manager
+
+group Cập nhật tên và mô tả khoa
+A -> UI : submitFaculty()
+activate UI
+alt this.facultyForm.invalid
+  |||
+  deactivate UI
+else Biểu mẫu hợp lệ
+  UI -> Client : updateFaculty(editId, updateDto)
+  activate UI
+  activate Client
+  Client --> UI : Observable<IFaculty>
+  deactivate Client
+  deactivate UI
+end
+opt Đã gửi biểu mẫu hợp lệ
+  Client ->> C : updateFaculty(id, request)
+  activate C
+  note over Client, C : PUT /api/v1/faculties/{id}
+  C -> S : updateFaculty(id, request)
+  activate S
+  S -> S : requireFaculty(id)
+  activate S
+    S -> Id : requireValid(id, "facultyId")
+    activate Id
+    |||
+    deactivate Id
+    S -> F : findById(id)
+    activate F
+    F --> S : Optional<Faculty>
+    deactivate F
+  S --> S : faculty: Faculty
+  deactivate S
+  opt name khác faculty.getName()
+    S -> S : hasPublishedProgramsInFaculty(id)
+    activate S
+      S -> Programs : findByFacultyId(facultyId)
+      activate Programs
+      Programs --> S : List<Program>
+      deactivate Programs
+      opt programIds không trống
+        S -> Ver : existsByProgramIdInAndStatusIn(programIds, [ProgramVersionStatus.ACTIVE, ProgramVersionStatus.ARCHIVED])
+        activate Ver
+        Ver --> S : boolean
+        deactivate Ver
+      end
+    S --> S : boolean
+    deactivate S
+    opt Chưa có phiên bản đã ban hành
+      S -> F : existsByNameAndIdNot(name, id)
+      activate F
+      F --> S : boolean
+      deactivate F
+    end
+  end
+  alt Đổi tên khoa đã có phiên bản đang hoạt động hoặc đã lưu trữ
+    S --> C : throw BusinessRuleViolationException
+    deactivate S
+    C --> Client : HTTP 422 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> UI : err: HttpErrorResponse
+    deactivate Client
+    |||
+    activate UI
+    UI -> UI : extractError(err)
+    activate UI
+    UI --> UI : { status, code, message }
+    deactivate UI
+    |||
+    deactivate UI
+    |||
+  else Tên khoa trùng
+    activate C
+    activate S
+    S -> S : conflict(...)
+    activate S
+    S --> S : AppException
+    deactivate S
+    S --> C : throw AppException
+    deactivate S
+    C --> Client : HTTP 409 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> UI : err: HttpErrorResponse
+    deactivate Client
+    |||
+    activate UI
+    UI -> UI : extractError(err)
+    activate UI
+    UI --> UI : { status, code, message }
+    deactivate UI
+    |||
+    deactivate UI
+    |||
+  else Thông tin tên hợp lệ
+    activate C
+    activate S
+    opt request.getIsActive() == false && faculty.isActive()
+      S -> S : ensureNoActiveProgramsInFaculty(id)
+      activate S
+      S -> Programs : findByFacultyId(id)
+      activate Programs
+      Programs --> S : List<Program>
+      deactivate Programs
+      opt programIds không trống
+        S -> Ver : existsByProgramIdInAndStatus(programIds, ProgramVersionStatus.ACTIVE)
+        activate Ver
+        Ver --> S : boolean
+        deactivate Ver
+      end
+      |||
+      deactivate S
+    end
+    S -> K : setName(name)
+    activate K
+    |||
+    deactivate K
+    S -> K : setDescription(...)
+    activate K
+    |||
+    deactivate K
+    opt request.getIsActive() != null
+      S -> K : setActive(request.getIsActive())
+      activate K
+      |||
+      deactivate K
+    end
+    S -> K : setUpdatedAt(now)
+    activate K
+    |||
+    deactivate K
+    S -> F : save(faculty)
+    activate F
+    F --> S : faculty: Faculty
+    deactivate F
+    S -> Audit : record(auditService, AuditAction.UPDATE, "faculties", faculty.getId(), ...)
+    activate Audit
+      opt auditService != null && id != null && id không trống
+        Audit -> AuditWriter : record(action, entity, before, after, reason)
+        activate AuditWriter
+          AuditWriter -> AuditWriter : resolveCurrentUserId()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : userId: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : resolveClientIp()
+          activate AuditWriter
+          AuditWriter --> AuditWriter : ip: String
+          deactivate AuditWriter
+          AuditWriter -> AuditWriter : record(action, entity, before, after, reason, userId, ip)
+          activate AuditWriter
+            AuditWriter -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+            activate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(before)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedBefore: Object
+              deactivate AuditMapper
+              AuditMapper -> AuditMapper : sanitize(after)
+              activate AuditMapper
+              AuditMapper --> AuditMapper : sanitizedAfter: Object
+              deactivate AuditMapper
+            AuditMapper --> AuditWriter : auditLog: AuditLog
+            deactivate AuditMapper
+            AuditWriter -> AuditWriter : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+            activate AuditWriter
+            AuditWriter --> AuditWriter : String
+            deactivate AuditWriter
+            AuditWriter -> AuditDoc : setFacultyId(...)
+            activate AuditDoc
+            |||
+            deactivate AuditDoc
+            AuditWriter -> AuditRepo : save(auditLog)
+            activate AuditRepo
+            AuditRepo --> AuditWriter : saved: AuditLog
+            deactivate AuditRepo
+          |||
+          deactivate AuditWriter
+        |||
+        deactivate AuditWriter
+      end
+    deactivate Audit
+    S -> S : toResponse(faculty)
+    activate S
+      S -> Users : countByFacultyIdAndRolesIn(faculty.getId(), Role.facultyManagerRoles())
+      activate Users
+      Users --> S : pmCount: long
+      deactivate Users
+    S --> S : FacultyResponse
+    deactivate S
+    S --> C : FacultyResponse
+    deactivate S
+    C --> Client : HTTP 200 · FacultyResponse
+    deactivate C
+    activate Client
+    Client -> Client : normalizeFaculty(item)
+    activate Client
+    Client --> Client : IFaculty
+    deactivate Client
+    Client --> UI : IFaculty
+    deactivate Client
+    |||
+    activate UI
+    UI -> UI : closeModal()
+    activate UI
+    |||
+    deactivate UI
+    UI -> Manager : triggerReload()
+    activate Manager
+    |||
+    deactivate Manager
+    |||
+    deactivate UI
+    |||
+  end
+end
+end
+
+@enduml

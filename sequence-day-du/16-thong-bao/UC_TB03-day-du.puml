@@ -1,0 +1,149 @@
+@startuml
+!pragma teoz true
+title UC_TB03 · Xem sinh viên ảnh hưởng
+
+actor "Quản trị viên, Trưởng khoa hoặc Phó khoa" as A
+boundary "NotificationsComponent" as UI
+control "NotificationService" as F
+control "CoverageNotificationController" as C
+control "CoverageNotificationServiceImpl" as S
+control "UserPrincipal" as P
+participant "Role" as RoleType
+control "ObjectIdUtils" as O
+participant "CoverageNotificationRepository" as R
+participant "EnrollmentRepository" as E
+participant "StudentRepository" as T
+entity "PageResponse" as Page
+control "PageableValidationUtils" as V
+entity "AffectedStudentResponse" as Student
+
+A -> UI : showStudents(item)
+activate UI
+  UI -> UI : loadStudents()
+  activate UI
+    UI -> F : students(item.id, studentPage - 1, size)
+    activate F
+      F -> F : inlineErrors()
+      activate F
+        F --> F : HttpContext
+      deactivate F
+      |||
+    deactivate F
+  deactivate UI
+deactivate UI
+F ->> C : students(principal, id, page, size)
+activate C
+  note over F, C : GET /api/v1/notifications/{id}/students
+  C -> S : students(principal, id, page, size)
+  activate S
+    S -> S : requireVisible(principal, id)
+    activate S
+      S -> S : checkPrincipal(principal)
+      activate S
+        break principal == null
+          S --> S : AccessDeniedException
+        end
+        S -> P : isAdmin()
+        activate P
+          P -> RoleType : hasRole(roles, ADMIN)
+          activate RoleType
+            RoleType --> P : boolean
+          deactivate RoleType
+          P --> S : boolean
+        deactivate P
+        opt Không phải Quản trị viên
+          S -> P : isFacultyManager()
+          activate P
+            P -> RoleType : hasFacultyManager(roles)
+            activate RoleType
+              RoleType --> P : boolean
+            deactivate RoleType
+            P --> S : boolean
+          deactivate P
+          break Không quản lý khoa hoặc chưa có khoa
+            S --> S : AccessDeniedException
+          end
+        end
+        |||
+      deactivate S
+      S -> O : requireValid(id, "notificationId")
+      activate O
+        |||
+      deactivate O
+      S -> R : findByIdAndRecipientId(id, principal.getId())
+      activate R
+        R --> S : Optional<CoverageNotification>
+      deactivate R
+      break Không tìm thấy thông báo của người nhận
+        S --> S : ResourceNotFoundException
+      end
+      S -> P : isAdmin()
+      activate P
+        P -> RoleType : hasRole(roles, ADMIN)
+        activate RoleType
+          RoleType --> P : boolean
+        deactivate RoleType
+        P --> S : boolean
+      deactivate P
+      break Lãnh đạo khoa khác khoa trên thông báo
+        S --> S : AccessDeniedException
+      end
+      S --> S : notification: CoverageNotification
+    deactivate S
+    S -> E : findBySectionIdAndStatus(notification.getSectionId(), ENROLLED)
+    activate E
+      E --> S : List<Enrollment>
+    deactivate E
+    S -> T : findAllById(ids)
+    activate T
+      T --> S : List<Student>
+    deactivate T
+    S -> Page : slice(matching, page, size, mapper)
+    activate Page
+      Page -> V : validate(page, size)
+      activate V
+        break page < 0 hoặc size ngoài 1–100
+          V --> Page : PageableValidationException
+        end
+        |||
+      deactivate V
+      loop Sinh viên cùng phiên bản trên trang theo mã tăng dần
+        Page -> Student : AffectedStudentResponse(id, studentCode, fullName)
+        activate Student
+          Student --> Page : AffectedStudentResponse
+        deactivate Student
+      end
+      Page -> Page : of(items, page, size, total)
+      activate Page
+        Page --> Page : PageResponse<AffectedStudentResponse>
+      deactivate Page
+      Page --> S : PageResponse<AffectedStudentResponse>
+    deactivate Page
+    S --> C : PageResponse<AffectedStudentResponse>
+  deactivate S
+  C --> F : HTTP 200 · PageResponse<AffectedStudentResponse>
+deactivate C
+activate F
+  F -->> UI : PageResponse<AffectedStudentResponse>
+deactivate F
+activate UI
+  |||
+deactivate UI
+opt Đổi trang sinh viên
+  A -> UI : changeStudentPage(page)
+  activate UI
+    UI -> UI : loadStudents()
+    activate UI
+      ref over UI, F : Xem sinh viên ảnh hưởng
+      |||
+    deactivate UI
+    |||
+  deactivate UI
+end
+opt Đóng danh sách
+  A -> UI : closeStudents()
+  activate UI
+    |||
+  deactivate UI
+end
+@enduml

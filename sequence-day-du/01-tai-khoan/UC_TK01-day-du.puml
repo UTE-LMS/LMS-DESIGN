@@ -1,0 +1,198 @@
+@startuml
+!pragma teoz true
+title UC_TK01 và UC_TK02 · Kiểm tra trang đích sau đăng nhập · Bản đầy đủ
+
+actor "Người dùng đã đăng nhập" as A
+participant "Angular Router" as Router
+control "canActiveGuard" as Guard
+participant "AuthService" as Client
+boundary "LoginComponent" as UI
+control "FormValidatorService" as F
+control "AuthController" as C
+control "AuthServiceImpl" as S
+control "StringNormalizationUtils" as N
+participant "UserRepository" as R
+control "AuditServiceImpl" as Audit
+control "AuditLogMapperImpl" as AuditMapper
+entity "AuditLog" as AuditDoc
+participant "AuditLogRepository" as AuditRepo
+
+group UC_TK01 và UC_TK02 · Kiểm tra trang đích sau đăng nhập
+A -> Router : navigateByUrl(route.url)
+activate Router
+Router -> Guard : canActiveGuard(route, state)
+activate Guard
+Guard -> Client : isAuthenticated()
+activate Client
+Client --> Guard : boolean
+deactivate Client
+alt !authSvc.isAuthenticated()
+  Guard --> Router : UrlTree · trang đăng nhập kèm đường dẫn đích
+else Có phiên hợp lệ
+  Guard -> Client : mustChangePassword()
+  activate Client
+  Client --> Guard : boolean
+  deactivate Client
+  alt authSvc.mustChangePassword()
+    Guard --> Router : UrlTree · trang đổi mật khẩu bắt buộc
+  else Tài khoản có thể tiếp tục
+    opt Route yêu cầu vai trò
+      loop Kiểm tra các vai trò được cấu hình theo điều kiện AND hoặc OR
+        Guard -> Client : checkRole(role)
+        activate Client
+        Client --> Guard : boolean
+        deactivate Client
+      end
+    end
+    alt isAllowed
+      Guard --> Router : true
+    else Thiếu vai trò của route
+      Guard --> Router : UrlTree · fallbackUrl hoặc trang từ chối truy cập
+    end
+  end
+end
+deactivate Guard
+end
+
+group Đăng nhập bằng tài khoản
+A -> UI : onSubmit()
+activate UI
+alt this.form.invalid
+  UI -> F : validateAllFormFields(this.form)
+  activate F
+  |||
+  deactivate F
+  |||
+  deactivate UI
+else Biểu mẫu hợp lệ
+  UI -> Client : login(body)
+  activate UI
+  activate Client
+  Client --> UI : Observable<ILoginResponse>
+  deactivate Client
+  deactivate UI
+  Client ->> C : login(request, httpRequest)
+  activate C
+  note over Client, C : POST /api/v1/auth/login
+  C -> S : login(request, httpRequest)
+  activate S
+  S -> N : normalizeUsername(request.getUsername())
+  activate N
+  N --> S : String
+  deactivate N
+  S -> R : findByUsername(normalizedUsername)
+  activate R
+  R --> S : Optional<User>
+  deactivate R
+  alt Không tìm thấy tài khoản
+    S --> C : throw BadCredentialsException
+    deactivate S
+    C --> Client : HTTP 401 · ErrorResponse
+    deactivate C
+    activate Client
+    Client --> UI : err: HttpErrorResponse
+    deactivate Client
+    activate UI
+    UI -> UI : showLoginError(err)
+    activate UI
+    |||
+    deactivate UI
+    |||
+    deactivate UI
+    |||
+  else Tìm thấy tài khoản
+    activate C
+    activate S
+    |||
+    alt !passwordMatches || user.getStatus() != UserStatus.ACTIVE
+      S --> C : throw BadCredentialsException
+      deactivate S
+      C --> Client : HTTP 401 · ErrorResponse
+      deactivate C
+      activate Client
+      Client --> UI : err: HttpErrorResponse
+      deactivate Client
+      activate UI
+      UI -> UI : showLoginError(err)
+      activate UI
+      |||
+      deactivate UI
+      |||
+      deactivate UI
+      |||
+    else Thông tin hợp lệ và tài khoản đang hoạt động
+      activate C
+      activate S
+      |||
+      S -> S : resolveClientIp(httpRequest)
+      activate S
+      S --> S : clientIp: String
+      deactivate S
+      S -> Audit : record(AuditAction.LOGIN, auditEntity, ..., user.getId(), clientIp)
+      activate Audit
+        Audit -> AuditMapper : toDocument(action, entity, before, after, reason, validatedUserId, ip)
+        activate AuditMapper
+          AuditMapper -> AuditMapper : sanitize(before)
+          activate AuditMapper
+          AuditMapper --> AuditMapper : sanitizedBefore: Object
+          deactivate AuditMapper
+          AuditMapper -> AuditMapper : sanitize(after)
+          activate AuditMapper
+          AuditMapper --> AuditMapper : sanitizedAfter: Object
+          deactivate AuditMapper
+        AuditMapper --> Audit : auditLog: AuditLog
+        deactivate AuditMapper
+        Audit -> Audit : resolveFacultyId(entity, auditLog.getBefore(), auditLog.getAfter())
+        activate Audit
+        Audit --> Audit : String
+        deactivate Audit
+        Audit -> AuditDoc : setFacultyId(...)
+        activate AuditDoc
+        |||
+        deactivate AuditDoc
+        Audit -> AuditRepo : save(auditLog)
+        activate AuditRepo
+        AuditRepo --> Audit : saved: AuditLog
+        deactivate AuditRepo
+      deactivate Audit
+      S -> S : issueLoginResponse(user)
+      activate S
+        S -> S : toProfileResponse(user)
+        activate S
+        S --> S : UserProfileResponse
+        deactivate S
+      S --> S : LoginResponse
+      deactivate S
+      S --> C : LoginResponse
+      deactivate S
+      C --> Client : HTTP 200 · LoginResponse
+      deactivate C
+      activate Client
+      Client -> Client : startSession(res)
+      activate Client
+        Client -> Client : setToken(res.accessToken)
+        activate Client
+        |||
+        deactivate Client
+        Client -> Client : setAuthData(...)
+        activate Client
+        |||
+        deactivate Client
+      |||
+      deactivate Client
+      Client --> UI : res: ILoginResponse
+      deactivate Client
+      activate UI
+      UI -> UI : resolveTargetUrl()
+      activate UI
+      UI --> UI : string
+      deactivate UI
+      |||
+      deactivate UI
+      |||
+    end
+  end
+end
+end
+
+@enduml

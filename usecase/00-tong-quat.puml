@@ -1,0 +1,71 @@
+@startuml
+left to right direction
+title Tổng quan chức năng và phân quyền
+
+actor "Khách" as G
+actor "Quản trị viên\n(toàn hệ thống)" as A
+actor "Trưởng khoa hoặc\nPhó khoa\n(trong khoa)" as F
+actor "Người quản lý" as M
+actor "Giảng viên" as L
+actor "Người dùng\nđã đăng nhập" as U
+actor "Google" as Google
+
+package "01. Tài khoản và quản trị" {
+  usecase "Đăng nhập bằng tài khoản" as Goal1
+  usecase "Đăng nhập bằng Google" as Goal2
+  usecase "Tra cứu khoa" as Goal3
+  usecase "Quản lý hồ sơ, mật khẩu\nvà đăng xuất" as Goal4
+  usecase "Quản lý người dùng\nvà danh mục khoa" as Goal5
+  usecase "Tra cứu nhật ký kiểm toán" as Goal6
+  usecase "Theo dõi thông báo thiếu liên kết CLO–PI" as Inbox
+  usecase "Đồng bộ thông báo theo trang lớp" as Sync
+}
+
+package "02. Chương trình đào tạo" {
+  usecase "Tra cứu CTĐT, phiên bản, PLO, PI,\nhọc phần và khung học phần" as Goal7
+  usecase "Xem đề cương, chương, CLO,\nliên kết và ma trận CLO–PI" as Goal8
+  usecase "Quản lý CTĐT, học phần,\nđề cương và liên kết CLO–PI" as Goal9
+  usecase "Nhập đề cương" as Goal10
+}
+
+package "03. Tổ chức giảng dạy" {
+  usecase "Quản lý năm học và học kỳ" as Goal11
+  usecase "Quản lý sinh viên, tạo, sửa và nhập lớp" as Goal12
+  usecase "Xem học kỳ, sinh viên, lớp,\nđổi trạng thái lớp và quản lý ghi danh" as Goal13
+}
+
+package "04. Đánh giá và nhập điểm" {
+  usecase "Quản lý bài đánh giá, ma trận,\nxem kết quả, tải mẫu và tra cứu lô" as Goal14
+  usecase "Khóa, mở khóa ma trận\nvà xử lý lô điểm" as Goal15
+}
+
+package "05. Đo lường và báo cáo" {
+  usecase "Đo lường, truy vết, lập báo cáo\nvà phân tích theo phạm vi" as Goal16
+}
+
+A --|> M
+F --|> M
+M --|> U
+L --|> U
+G -- Goal1
+G -- Goal2
+Goal2 -- Google
+G -- Goal3
+U -- Goal4
+A -- Goal5
+M -- Goal6
+M -- Inbox
+A -- Sync
+G -- Goal7
+G -- Goal8
+M -- Goal9
+M -- Goal10
+L -- Goal10
+A -- Goal11
+M -- Goal12
+U -- Goal13
+U -- Goal14
+A -- Goal15
+L -- Goal15
+U -- Goal16
+@enduml
